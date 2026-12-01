@@ -132,6 +132,10 @@ func createNotifyChannel(c *gin.Context, d *Deps) {
 		fail(c, http.StatusBadRequest, errors.New("config is required"))
 		return
 	}
+	if err := notify.ValidateConfig(in.Type, in.Config); err != nil {
+		fail(c, http.StatusBadRequest, err)
+		return
+	}
 	subs, err := normalizeSubscriptions(in.Subscriptions)
 	if err != nil {
 		fail(c, http.StatusBadRequest, err)
@@ -175,6 +179,12 @@ func updateNotifyChannel(c *gin.Context, d *Deps) {
 	if !notify.Supported(in.Type) {
 		fail(c, http.StatusBadRequest, fmt.Errorf("unsupported notification channel type: %s", in.Type))
 		return
+	}
+	if in.Config != "" {
+		if err := notify.ValidateConfig(in.Type, in.Config); err != nil {
+			fail(c, http.StatusBadRequest, err)
+			return
+		}
 	}
 	subs, err := normalizeSubscriptions(in.Subscriptions)
 	if err != nil {

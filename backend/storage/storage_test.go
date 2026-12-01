@@ -719,8 +719,8 @@ func TestHardDeleteAllowsReusingNames(t *testing.T) {
 
 	notifications := NewNotifications(db)
 	notify := &NotificationChannel{
-		Name:         "telegram",
-		Type:         NotifyTelegram,
+		Name:         "scmax",
+		Type:         NotifyServerChanMax,
 		ConfigCipher: "x",
 		Enabled:      true,
 	}
@@ -731,8 +731,8 @@ func TestHardDeleteAllowsReusingNames(t *testing.T) {
 		t.Fatalf("delete notification channel: %v", err)
 	}
 	notify = &NotificationChannel{
-		Name:         "telegram",
-		Type:         NotifyTelegram,
+		Name:         "scmax",
+		Type:         NotifyServerChanMax,
 		ConfigCipher: "x",
 		Enabled:      true,
 	}
@@ -880,8 +880,8 @@ func TestAutoMigrateDropsDeletedAtColumns(t *testing.T) {
 		t.Fatalf("mark deleted captcha: %v", err)
 	}
 
-	activeNotify := &NotificationChannel{Name: "active-notify", Type: NotifyTelegram, ConfigCipher: "x", Enabled: true}
-	deletedNotify := &NotificationChannel{Name: "deleted-notify", Type: NotifyTelegram, ConfigCipher: "x", Enabled: true}
+	activeNotify := &NotificationChannel{Name: "active-notify", Type: NotifyServerChanMax, ConfigCipher: "x", Enabled: true}
+	deletedNotify := &NotificationChannel{Name: "deleted-notify", Type: NotifyServerChanMax, ConfigCipher: "x", Enabled: true}
 	if err := db.Create(activeNotify).Error; err != nil {
 		t.Fatalf("create active notification channel: %v", err)
 	}
@@ -972,18 +972,20 @@ func TestAutoMigrateDropsRemovedFeatureState(t *testing.T) {
 		}
 	}
 	keep := []NotificationChannel{
-		{Name: "tg", Type: NotifyTelegram, ConfigCipher: "x", Enabled: true},
-		{Name: "wecom", Type: NotifyWecom, ConfigCipher: "x", Enabled: true},
+		{Name: "scmax", Type: NotifyServerChanMax, ConfigCipher: "x", Enabled: true},
 	}
 	for i := range keep {
 		if err := db.Create(&keep[i]).Error; err != nil {
 			t.Fatalf("create %s: %v", keep[i].Name, err)
 		}
 	}
-	for _, typ := range []string{"webhook", "email", "dingtalk", "feishu", "serverchan3"} {
+	for _, typ := range []string{"telegram", "wecom", "webhook", "email", "dingtalk", "feishu", "serverchan3"} {
 		if err := db.Create(&NotificationChannel{Name: typ, Type: NotificationChannelType(typ), ConfigCipher: "x", Enabled: true}).Error; err != nil {
 			t.Fatalf("create %s: %v", typ, err)
 		}
+	}
+	if err := db.Create(&NotificationLog{ChannelID: 2, Event: EventBalanceLow, Subject: "old-log", Success: true, SentAt: time.Now()}).Error; err != nil {
+		t.Fatalf("create notification log: %v", err)
 	}
 	yes := &CaptchaConfig{Name: "yes", Type: CaptchaYesCaptcha, APIKeyCipher: "x", Enabled: true}
 	removed := &CaptchaConfig{Name: "capsolver", Type: CaptchaProviderType("capsolver"), APIKeyCipher: "x", Enabled: true}
@@ -1027,8 +1029,15 @@ func TestAutoMigrateDropsRemovedFeatureState(t *testing.T) {
 	if err := db.Model(&NotificationChannel{}).Order("id").Pluck("name", &names).Error; err != nil {
 		t.Fatalf("list notification channels: %v", err)
 	}
-	if len(names) != 2 || names[0] != "tg" || names[1] != "wecom" {
-		t.Fatalf("notification channels = %v, want [tg wecom]", names)
+	if len(names) != 1 || names[0] != "scmax" {
+		t.Fatalf("notification channels = %v, want [scmax]", names)
+	}
+	var logCount int64
+	if err := db.Model(&NotificationLog{}).Count(&logCount).Error; err != nil {
+		t.Fatalf("count notification logs: %v", err)
+	}
+	if logCount != 1 {
+		t.Fatalf("notification logs count = %d, want 1", logCount)
 	}
 	var captchaNames []string
 	if err := db.Model(&CaptchaConfig{}).Order("id").Pluck("name", &captchaNames).Error; err != nil {

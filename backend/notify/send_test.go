@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -15,152 +14,259 @@ import (
 	"github.com/yreidev/upstream-ops/backend/storage"
 )
 
-func TestTelegramHTML(t *testing.T) {
-	body := "# 渠道分组变动\n\n> 扫描时间：2026-10-13 09:00\n\n## 倍率变化（1）\n\n### a<b>&c\n- **claude_code_max**：倍率：`1x` 上涨 `1.5x`\n普通 *文本* _x_"
-	want := "<b>渠道分组变动</b>\n\n<blockquote>扫描时间：2026-10-13 09:00</blockquote>\n\n<b>倍率变化（1）</b>\n\n<b>a&lt;b&gt;&amp;c</b>\n• <b>claude_code_max</b>：倍率：<code>1x</code> 上涨 <code>1.5x</code>\n普通 *文本* _x_"
-	if got := telegramHTML(body); got != want {
-		t.Fatalf("telegramHTML\n got %q\nwant %q", got, want)
-	}
-}
-
-func newTestTelegram(t *testing.T, handler http.HandlerFunc) *telegram {
-	t.Helper()
-	srv := httptest.NewServer(handler)
-	t.Cleanup(srv.Close)
-	tg, err := newTelegram(`{"bot_token":"123:SECRET","chat_id":"42"}`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	tg.base = srv.URL
-	return tg
-}
-
-func TestTelegramSendUsesHTMLAndTruncates(t *testing.T) {
-	var payload map[string]any
-	tg := newTestTelegram(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/bot123:SECRET/sendMessage" {
-			t.Errorf("path = %s", r.URL.Path)
+func TestServerChanMaxSend(t *testing.T) {
+	t.Run("config derivation and trim", func(t *testing.T) {
+		if err := ValidateConfig(storage.NotifyServerChanMax, `{"sendkey":"  scx-10000-example  "}`); err != nil {
+			t.Fatalf("ValidateConfig: %v", err)
 		}
-		_ = json.NewDecoder(r.Body).Decode(&payload)
-		_, _ = w.Write([]byte(`{"ok":true,"result":{}}`))
+		sc, err := newServerChanMax(`{"sendkey":"  scx-10000-example  "}`)
+		if err != nil {
+			t.Fatalf("newServerChanMax: %v", err)
+		}
+		if sc.Type() != storage.NotifyServerChanMax {
+			t.Fatalf("Type() = %q, want %q", sc.Type(), storage.NotifyServerChanMax)
+		}
+		if sc.sendKey != "scx-10000-example" || sc.base != "https://10000.max.ft07.com" {
+			t.Fatalf("sendKey=%q base=%q", sc.sendKey, sc.base)
+		}
+		scCustom, err := newServerChanMax(`{"sendkey":"scx-10000-example","endpoint":"https://10000.max.ft07.com/"}`)
+		if err != nil {
+			t.Fatalf("newServerChanMax custom endpoint: %v", err)
+		}
+		if scCustom.base != "https://10000.max.ft07.com" {
+			t.Fatalf("custom base = %q, want trailing slash trimmed", scCustom.base)
+		}
 	})
-	long := strings.Repeat("长", 5000)
-	if err := tg.Send(context.Background(), Message{Subject: "a<b", Body: long}); err != nil {
-		t.Fatalf("send: %v", err)
-	}
-	if payload["parse_mode"] != "HTML" || payload["chat_id"] != "42" {
-		t.Fatalf("payload = %v", payload)
-	}
-	text := payload["text"].(string)
-	if !strings.HasPrefix(text, "<b>a&lt;b</b>\n") || !strings.HasSuffix(text, "已截断）") {
-		t.Fatalf("text head/tail wrong: %q…%q", text[:20], text[len(text)-30:])
-	}
-	if n := utf8.RuneCountInString(text); n > 4096 {
-		t.Fatalf("text has %d runes, over the 4096 limit", n)
-	}
+
+	t.Run("headers payload and empty desp omitted", func(t *testing.T) {
+		var gotAuth, gotContentType, gotPath, gotMethod string
+		var gotPayload map[string]any
+		respBody := `{"pushid":"push-1"}`
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			gotMethod = r.Method
+			gotPath = r.URL.Path
+			gotAuth = r.Header.Get("Authorization")
+			gotContentType = r.Header.Get("Content-Type")
+			gotPayload = nil
+			_ = json.NewDecoder(r.Body).Decode(&gotPayload)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(respBody))
+		}))
+		defer srv.Close()
+
+		sc, err := newServerChanMax(`{"sendkey":"scx-10000-example","endpoint":"` + srv.URL + `/"}`)
+		if err != nil {
+			t.Fatalf("newServerChanMax: %v", err)
+		}
+
+		body := "# 渠道分组变动\n\n- **claude_code_max**：倍率：`1x` 上涨 `1.5x`"
+		if err := sc.Send(context.Background(), Message{Subject: "  告警\r\n测试\t通知  ", Body: body}); err != nil {
+			t.Fatalf("Send: %v", err)
+		}
+		if gotMethod != http.MethodPost || gotPath != "/v1/send" {
+			t.Fatalf("method=%s path=%s", gotMethod, gotPath)
+		}
+		if gotAuth != "Bearer scx-10000-example" {
+			t.Fatalf("Authorization = %q", gotAuth)
+		}
+		if !strings.HasPrefix(gotContentType, "application/json") {
+			t.Fatalf("Content-Type = %q", gotContentType)
+		}
+		if gotPayload["title"] != "告警 测试 通知" || gotPayload["desp"] != body {
+			t.Fatalf("payload = %#v", gotPayload)
+		}
+
+		// 空标题兜底为 "通知"，空白正文不传 desp，兼容数字型 message_id。
+		respBody = `{"message_id":10086}`
+		if err := sc.Send(context.Background(), Message{Subject: " \r\n\t ", Body: "   \n  "}); err != nil {
+			t.Fatalf("Send empty body: %v", err)
+		}
+		if gotPayload["title"] != "通知" {
+			t.Fatalf("fallback title = %v, want 通知", gotPayload["title"])
+		}
+		if _, exists := gotPayload["desp"]; exists {
+			t.Fatalf("empty body must omit desp, got %#v", gotPayload)
+		}
+	})
+
+	t.Run("truncates title at 100 runes and desp at 32KB utf8 boundary", func(t *testing.T) {
+		var gotTitle, gotDesp string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var payload struct {
+				Title string `json:"title"`
+				Desp  string `json:"desp"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&payload)
+			gotTitle = payload.Title
+			gotDesp = payload.Desp
+			_, _ = w.Write([]byte(`{"pushid":"1"}`))
+		}))
+		defer srv.Close()
+
+		sc, err := newServerChanMax(`{"sendkey":"scx-10000-example","endpoint":"` + srv.URL + `"}`)
+		if err != nil {
+			t.Fatalf("newServerChanMax: %v", err)
+		}
+
+		longTitle := strings.Repeat("标", 120)
+		// 前置 2 字节 ASCII 使 3 字节中文字符跨越预留截断点，验证 utf8.RuneStart 回退逻辑。
+		longBody := "ab" + strings.Repeat("长", 12000)
+		if err := sc.Send(context.Background(), Message{Subject: longTitle, Body: longBody}); err != nil {
+			t.Fatalf("Send truncated: %v", err)
+		}
+		if utf8.RuneCountInString(gotTitle) != 100 || gotTitle != strings.Repeat("标", 99)+"…" {
+			t.Fatalf("gotTitle runes=%d val=%q", utf8.RuneCountInString(gotTitle), gotTitle)
+		}
+		if len(gotDesp) > serverChanMaxDespBytes {
+			t.Fatalf("gotDesp bytes=%d > %d", len(gotDesp), serverChanMaxDespBytes)
+		}
+		if !utf8.ValidString(gotDesp) || !strings.HasSuffix(gotDesp, serverChanTruncatedNote) {
+			t.Fatalf("gotDesp valid=%v tail=%q", utf8.ValidString(gotDesp), gotDesp[len(gotDesp)-40:])
+		}
+	})
 }
 
-func TestTelegramErrors(t *testing.T) {
-	t.Run("retry_after", func(t *testing.T) {
-		tg := newTestTelegram(t, func(w http.ResponseWriter, r *http.Request) {
+func TestServerChanMaxErrors(t *testing.T) {
+	t.Run("invalid sendkey config", func(t *testing.T) {
+		badConfigs := []string{
+			``,
+			`not-json`,
+			`{}`,
+			`{"sendkey":""}`,
+			`{"sendkey":"sctp10000texample"}`,
+			`{"sendkey":"scx--example"}`,
+			`{"sendkey":"scx-10000-"}`,
+			`{"sendkey":"scx-bad_uid-example"}`,
+			`{"sendkey":"scx-10000-has space"}`,
+		}
+		for _, raw := range badConfigs {
+			if err := ValidateConfig(storage.NotifyServerChanMax, raw); err == nil {
+				t.Fatalf("ValidateConfig(%q) = nil, want error", raw)
+			}
+		}
+	})
+
+	newTestClient := func(t *testing.T, handler http.HandlerFunc) *serverChanMax {
+		t.Helper()
+		srv := httptest.NewServer(handler)
+		t.Cleanup(srv.Close)
+		sc, err := newServerChanMax(`{"sendkey":"scx-10000-example","endpoint":"` + srv.URL + `"}`)
+		if err != nil {
+			t.Fatalf("newServerChanMax: %v", err)
+		}
+		return sc
+	}
+
+	t.Run("429 rate_limited parses retry_after", func(t *testing.T) {
+		sc := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusTooManyRequests)
-			_, _ = w.Write([]byte(`{"ok":false,"error_code":429,"description":"Too Many Requests: retry after 7","parameters":{"retry_after":7}}`))
+			_, _ = w.Write([]byte(`{"code":"rate_limited","message":"too many requests","retry_after":7}`))
 		})
-		err := tg.Send(context.Background(), Message{Subject: "s", Body: "b"})
+		err := sc.Send(context.Background(), Message{Subject: "s", Body: "b"})
 		var sendErr *SendError
-		if !errors.As(err, &sendErr) || sendErr.RetryAfter != 7*time.Second || sendErr.Permanent {
+		if !errors.As(err, &sendErr) || sendErr.Permanent || sendErr.RetryAfter != 7*time.Second {
 			t.Fatalf("err = %#v", err)
 		}
-		if err.Error() != "telegram 429: Too Many Requests: retry after 7" {
-			t.Fatalf("message = %q", err.Error())
+
+		scHeader := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Retry-After", "12")
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = w.Write([]byte(`{"code":"rate_limited","message":"slow down"}`))
+		})
+		err = scHeader.Send(context.Background(), Message{Subject: "s", Body: "b"})
+		sendErr = nil
+		if !errors.As(err, &sendErr) || sendErr.Permanent || sendErr.RetryAfter != 12*time.Second {
+			t.Fatalf("header retry_after err = %#v", err)
+		}
+
+		scFallback := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = w.Write([]byte(`{"code":"rate_limited"}`))
+		})
+		err = scFallback.Send(context.Background(), Message{Subject: "s", Body: "b"})
+		sendErr = nil
+		if !errors.As(err, &sendErr) || sendErr.Permanent || sendErr.RetryAfter != 10*time.Second {
+			t.Fatalf("fallback retry_after err = %#v", err)
 		}
 	})
-	t.Run("permanent", func(t *testing.T) {
-		tg := newTestTelegram(t, func(w http.ResponseWriter, r *http.Request) {
-			w.WriteHeader(http.StatusBadRequest)
-			_, _ = w.Write([]byte(`{"ok":false,"error_code":400,"description":"Bad Request: chat not found"}`))
+
+	t.Run("429 firewall permanent", func(t *testing.T) {
+		scJSON := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = w.Write([]byte(`{"error":"too_many_requests","message":"daily limit exceeded"}`))
 		})
-		err := tg.Send(context.Background(), Message{Subject: "s", Body: "b"})
+		err := scJSON.Send(context.Background(), Message{Subject: "s", Body: "b"})
 		var sendErr *SendError
-		if !errors.As(err, &sendErr) || !sendErr.Permanent || !strings.Contains(err.Error(), "chat not found") {
-			t.Fatalf("err = %v", err)
+		if !errors.As(err, &sendErr) || !sendErr.Permanent {
+			t.Fatalf("too_many_requests err = %#v, want Permanent", err)
 		}
-	})
-	t.Run("falls back to plain text", func(t *testing.T) {
-		var calls int32
-		var lastPayload map[string]any
-		tg := newTestTelegram(t, func(w http.ResponseWriter, r *http.Request) {
-			lastPayload = nil
-			_ = json.NewDecoder(r.Body).Decode(&lastPayload)
-			if atomic.AddInt32(&calls, 1) == 1 {
-				w.WriteHeader(http.StatusBadRequest)
-				_, _ = w.Write([]byte(`{"ok":false,"error_code":400,"description":"Bad Request: can't parse entities: unexpected end tag"}`))
-				return
-			}
-			_, _ = w.Write([]byte(`{"ok":true}`))
+
+		scSilent := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusTooManyRequests)
 		})
-		if err := tg.Send(context.Background(), Message{Subject: "s", Body: "`a **b` c**"}); err != nil {
-			t.Fatalf("send: %v", err)
-		}
-		if calls != 2 || lastPayload["parse_mode"] != nil || lastPayload["text"] != "s\n`a **b` c**" {
-			t.Fatalf("calls = %d, payload = %v", calls, lastPayload)
-		}
-	})
-	t.Run("transport error hides token", func(t *testing.T) {
-		tg, _ := newTelegram(`{"bot_token":"123:SECRET","chat_id":"42"}`)
-		tg.base = "http://127.0.0.1:1"
-		err := tg.Send(context.Background(), Message{Subject: "s", Body: "b"})
-		if err == nil || strings.Contains(err.Error(), "SECRET") || !strings.HasPrefix(err.Error(), "telegram request: ") {
-			t.Fatalf("err = %v", err)
+		err = scSilent.Send(context.Background(), Message{Subject: "s", Body: "b"})
+		sendErr = nil
+		if !errors.As(err, &sendErr) || !sendErr.Permanent {
+			t.Fatalf("firewall_silent err = %#v, want Permanent", err)
 		}
 	})
-}
 
-func TestWecomSend(t *testing.T) {
-	var gotContent string
-	responses := []string{
-		`{"errcode":0,"errmsg":"ok"}`,
-		`{"errcode":93000,"errmsg":"invalid webhook url"}`,
-		`{"errcode":45009,"errmsg":"api freq out of limit"}`,
-	}
-	var calls int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var payload struct {
-			Markdown struct {
-				Content string `json:"content"`
-			} `json:"markdown"`
+	t.Run("400 401 403 permanent", func(t *testing.T) {
+		cases := []struct {
+			status int
+			body   string
+		}{
+			{http.StatusBadRequest, `{"code":"invalid_body","message":"desp too large"}`},
+			{http.StatusUnauthorized, `{"code":"invalid_key","message":"invalid sendkey"}`},
+			{http.StatusForbidden, `{"code":"host_mismatch","message":"wrong host"}`},
 		}
-		_ = json.NewDecoder(r.Body).Decode(&payload)
-		gotContent = payload.Markdown.Content
-		_, _ = w.Write([]byte(responses[atomic.AddInt32(&calls, 1)-1]))
-	}))
-	defer srv.Close()
+		for _, tc := range cases {
+			sc := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			})
+			err := sc.Send(context.Background(), Message{Subject: "s", Body: "b"})
+			var sendErr *SendError
+			if !errors.As(err, &sendErr) || !sendErr.Permanent {
+				t.Fatalf("status %d err = %#v, want Permanent", tc.status, err)
+			}
+		}
+	})
 
-	w, err := newWecom(`{"webhook_url":"` + srv.URL + `/cgi-bin/webhook/send?key=SECRET"}`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := w.Send(context.Background(), Message{Subject: "标题", Body: strings.Repeat("长", 3000)}); err != nil {
-		t.Fatalf("send ok: %v", err)
-	}
-	if len(gotContent) > wecomMaxContentBytes || !utf8.ValidString(gotContent) || !strings.HasSuffix(gotContent, "已截断）") {
-		t.Fatalf("content: %d bytes, valid=%v", len(gotContent), utf8.ValidString(gotContent))
-	}
+	t.Run("500 retryable", func(t *testing.T) {
+		sc := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = w.Write([]byte(`{"error":"internal_error"}`))
+		})
+		err := sc.Send(context.Background(), Message{Subject: "s", Body: "b"})
+		if err == nil {
+			t.Fatal("500 expected error, got nil")
+		}
+		var sendErr *SendError
+		if errors.As(err, &sendErr) {
+			t.Fatalf("500 should return plain retryable error, got SendError = %#v", sendErr)
+		}
+	})
 
-	err = w.Send(context.Background(), Message{Subject: "s", Body: "b"})
-	var sendErr *SendError
-	if !errors.As(err, &sendErr) || !sendErr.Permanent || err.Error() != "wecom errcode 93000: invalid webhook url" {
-		t.Fatalf("93000 err = %v", err)
-	}
-	err = w.Send(context.Background(), Message{Subject: "s", Body: "b"})
-	if !errors.As(err, &sendErr) || sendErr.Permanent || sendErr.RetryAfter != wecomRateLimitWait {
-		t.Fatalf("45009 err = %v", err)
-	}
-
-	w.cfg.WebhookURL = "http://127.0.0.1:1/cgi-bin/webhook/send?key=SECRET"
-	if err := w.Send(context.Background(), Message{Subject: "s", Body: "b"}); err == nil || strings.Contains(err.Error(), "SECRET") {
-		t.Fatalf("transport err = %v", err)
-	}
+	t.Run("transport error hides endpoint and sendkey", func(t *testing.T) {
+		sc, err := newServerChanMax(`{"sendkey":"scx-10000-example","endpoint":"http://127.0.0.1:1/secret-endpoint"}`)
+		if err != nil {
+			t.Fatalf("newServerChanMax: %v", err)
+		}
+		sendErr := sc.Send(context.Background(), Message{Subject: "s", Body: "b"})
+		if sendErr == nil {
+			t.Fatal("expected transport error, got nil")
+		}
+		msg := sendErr.Error()
+		if !strings.HasPrefix(msg, "serverchan_max request: ") {
+			t.Fatalf("err = %q, want prefix serverchan_max request:", msg)
+		}
+		for _, secret := range []string{"scx-10000-example", "example", "secret-endpoint", "/v1/send"} {
+			if strings.Contains(msg, secret) {
+				t.Fatalf("err %q leaked %q", msg, secret)
+			}
+		}
+	})
 }
 
 type scriptedNotifier struct {

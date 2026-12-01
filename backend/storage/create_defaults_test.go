@@ -18,7 +18,7 @@ func TestCreateKeepsFalseForDefaultTrueFields(t *testing.T) {
 		t.Errorf("channel monitor_enabled = true, want false")
 	}
 
-	nc := &NotificationChannel{Name: "off", Type: NotifyTelegram, ConfigCipher: "x", Subscriptions: "[]", Enabled: false}
+	nc := &NotificationChannel{Name: "off", Type: NotifyServerChanMax, ConfigCipher: "x", Subscriptions: "[]", Enabled: false}
 	if err := NewNotifications(db).CreateChannel(nc); err != nil {
 		t.Fatalf("create notification channel: %v", err)
 	}

@@ -17,8 +17,7 @@ import { useIsMobile } from "@/hooks/use-mobile"
 const PAGE_SIZE = 20
 
 const notifyTypeLabel: Record<string, string> = {
-  telegram: "Telegram",
-  wecom: "企业微信",
+  serverchan_max: "Server酱 Max",
 }
 
 function parseSubCount(raw?: string): number {
@@ -34,7 +33,10 @@ function parseSubCount(raw?: string): number {
 export default function NotificationsPage() {
   return (
     <div className="page">
-      <PageHeader title="通知" description="Telegram / 企业微信。每个通知渠道可以单独订阅指定渠道、事件和分组。" />
+      <PageHeader
+        title="通知"
+        description="配置 Server酱 Max（max.ft07.com）推送渠道；每个通知渠道可以单独订阅指定渠道、事件和分组。"
+      />
       <NotificationChannelsSection />
       <NotificationLogsSection />
     </div>

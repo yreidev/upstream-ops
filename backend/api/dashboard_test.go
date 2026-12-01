@@ -138,7 +138,7 @@ func TestNotificationsLogsPage(t *testing.T) {
 	if err := notifies.CreateChannel(&storage.NotificationChannel{
 		ID:            1,
 		Name:          "alpha",
-		Type:          storage.NotifyTelegram,
+		Type:          storage.NotifyServerChanMax,
 		ConfigCipher:  "x",
 		Subscriptions: "[]",
 		Enabled:       true,
@@ -148,7 +148,7 @@ func TestNotificationsLogsPage(t *testing.T) {
 	if err := notifies.CreateChannel(&storage.NotificationChannel{
 		ID:            2,
 		Name:          "beta",
-		Type:          storage.NotifyWecom,
+		Type:          storage.NotifyServerChanMax,
 		ConfigCipher:  "y",
 		Subscriptions: "[]",
 		Enabled:       true,
@@ -158,7 +158,7 @@ func TestNotificationsLogsPage(t *testing.T) {
 	if err := notifies.CreateChannel(&storage.NotificationChannel{
 		ID:            3,
 		Name:          "gamma",
-		Type:          storage.NotifyWecom,
+		Type:          storage.NotifyServerChanMax,
 		ConfigCipher:  "z",
 		Subscriptions: "[]",
 		Enabled:       true,
@@ -208,7 +208,7 @@ func TestNotificationsLogsPage(t *testing.T) {
 	if len(resp.Data.Items) != 2 || resp.Data.Total != 3 || resp.Data.Page != 1 || resp.Data.Pages != 2 {
 		t.Fatalf("unexpected page response: %#v", resp.Data)
 	}
-	if resp.Data.Items[0].ChannelID != 3 || resp.Data.Items[0].ChannelName != "gamma" || resp.Data.Items[0].ChannelType != "wecom" {
+	if resp.Data.Items[0].ChannelID != 3 || resp.Data.Items[0].ChannelName != "gamma" || resp.Data.Items[0].ChannelType != "serverchan_max" {
 		t.Fatalf("unexpected first item: %#v", resp.Data.Items[0])
 	}
 }

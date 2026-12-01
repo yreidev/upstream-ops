@@ -252,7 +252,7 @@ func deleteRemovedNotificationChannels(db *gorm.DB) error {
 	if !db.Migrator().HasTable(&NotificationChannel{}) {
 		return nil
 	}
-	supported := []NotificationChannelType{NotifyTelegram, NotifyWecom}
+	supported := []NotificationChannelType{NotifyServerChanMax}
 	if err := db.Exec("DELETE FROM notification_channels WHERE type NOT IN ?", supported).Error; err != nil {
 		return fmt.Errorf("delete removed notification channels: %w", err)
 	}

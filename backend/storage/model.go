@@ -217,11 +217,10 @@ func (CostSnapshot) TableName() string { return "cost_snapshots" }
 type NotificationChannelType string
 
 const (
-	NotifyTelegram NotificationChannelType = "telegram"
-	NotifyWecom    NotificationChannelType = "wecom"
+	NotifyServerChanMax NotificationChannelType = "serverchan_max"
 )
 
-// NotificationChannel 通知渠道配置。ConfigCipher 加密保存 JSON 配置（含 token / webhook url / 密码等）。
+// NotificationChannel 通知渠道配置。ConfigCipher 加密保存 JSON 配置（含 SendKey 等敏感凭据）。
 //
 // Subscriptions 是 JSON 数组，记录该渠道关心的上游、事件和分组过滤；为空 / "[]" 表示订阅一切。
 // 非敏感数据，明文保存，方便 Dispatcher 直接读取过滤而不解密。

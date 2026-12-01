@@ -33,23 +33,23 @@ func TestMigrateNotificationSubscriptions(t *testing.T) {
 		return string(raw)
 	}
 	fixtures := []NotificationChannel{
-		{Name: "covers-all", Type: NotifyTelegram, ConfigCipher: "x", Enabled: true, Subscriptions: subs([]map[string]any{{
+		{Name: "covers-all", Type: NotifyServerChanMax, ConfigCipher: "x", Enabled: true, Subscriptions: subs([]map[string]any{{
 			"channel_ids": []uint{second, first},
 			"mode":        "all",
 			"events":      []string{"balance_low", "captcha_failed", "subscription_expiring", "login_failed"},
 		}})},
-		{Name: "partial", Type: NotifyWecom, ConfigCipher: "x", Enabled: true, Subscriptions: subs([]map[string]any{{
+		{Name: "partial", Type: NotifyServerChanMax, ConfigCipher: "x", Enabled: true, Subscriptions: subs([]map[string]any{{
 			"channel_ids": []uint{first},
 			"mode":        "all",
 		}})},
-		{Name: "groups", Type: NotifyWecom, ConfigCipher: "x", Enabled: true, Subscriptions: subs([]map[string]any{{
+		{Name: "groups", Type: NotifyServerChanMax, ConfigCipher: "x", Enabled: true, Subscriptions: subs([]map[string]any{{
 			"channel_ids": []uint{first, second},
 			"mode":        "groups",
 			"groups":      []string{"default"},
 			"events":      []string{"rate_changed"},
 		}})},
-		{Name: "empty", Type: NotifyWecom, ConfigCipher: "x", Enabled: true, Subscriptions: "[]"},
-		{Name: "broken", Type: NotifyWecom, ConfigCipher: "x", Enabled: true, Subscriptions: "not json"},
+		{Name: "empty", Type: NotifyServerChanMax, ConfigCipher: "x", Enabled: true, Subscriptions: "[]"},
+		{Name: "broken", Type: NotifyServerChanMax, ConfigCipher: "x", Enabled: true, Subscriptions: "not json"},
 	}
 	for i := range fixtures {
 		if err := db.Create(&fixtures[i]).Error; err != nil {
@@ -202,12 +202,12 @@ func TestRemoveCCHAndDegradeDataMigration(t *testing.T) {
 	db := openTestDB(t)
 	now := time.Now()
 	fixtures := []NotificationChannel{
-		{Name: "mixed", Type: NotifyTelegram, ConfigCipher: "x", Enabled: true,
+		{Name: "mixed", Type: NotifyServerChanMax, ConfigCipher: "x", Enabled: true,
 			Subscriptions: `[{"channel_ids":[1],"mode":"all","events":["rate_changed","cch_sync","degrade","recovered"]},{"channel_ids":[2],"mode":"all","events":["degrade"]},{"channel_ids":[3],"mode":"all"}]`},
-		{Name: "only-removed", Type: NotifyWecom, ConfigCipher: "x", Enabled: true,
+		{Name: "only-removed", Type: NotifyServerChanMax, ConfigCipher: "x", Enabled: true,
 			Subscriptions: `[{"channel_ids":[1],"mode":"all","events":["cch_sync","degrade"]}]`},
-		{Name: "everything", Type: NotifyWecom, ConfigCipher: "x", Enabled: true, Subscriptions: "[]"},
-		{Name: "broken", Type: NotifyWecom, ConfigCipher: "x", Enabled: true, Subscriptions: "not json"},
+		{Name: "everything", Type: NotifyServerChanMax, ConfigCipher: "x", Enabled: true, Subscriptions: "[]"},
+		{Name: "broken", Type: NotifyServerChanMax, ConfigCipher: "x", Enabled: true, Subscriptions: "not json"},
 	}
 	for i := range fixtures {
 		if err := db.Create(&fixtures[i]).Error; err != nil {

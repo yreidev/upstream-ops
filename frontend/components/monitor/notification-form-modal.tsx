@@ -28,13 +28,9 @@ import { useTriggerRefresh } from "@/lib/refresh-context"
 import { FormError } from "@/components/common/form-error"
 import { PasswordInput } from "@/components/common/password-input"
 
-interface ConfigState {
-  // telegram
-  bot_token: string
-  chat_id: string
-  // wecom
-  webhook_url: string
-}
+// 只支持 Server酱 Max，新建与编辑都固定提交这个类型。
+const NOTIFY_TYPE: NotificationChannelType = "serverchan_max"
+const SENDKEY_PATTERN = /^scx-[A-Za-z0-9]+-\S+$/
 
 interface SubRow {
   channel_ids: number[]
@@ -48,14 +44,9 @@ interface SubRow {
 
 interface FormState {
   name: string
-  type: NotificationChannelType
+  sendkey: string
   enabled: boolean
-  cfg: ConfigState
   subs: SubRow[]
-}
-
-function emptyConfig(): ConfigState {
-  return { bot_token: "", chat_id: "", webhook_url: "" }
 }
 
 const notificationEventOptions: Array<{ id: string; label: string; events: NotificationEvent[] }> = [
@@ -103,20 +94,9 @@ function initialState(c?: NotificationChannel | null): FormState {
   }
   return {
     name: c?.name ?? "",
-    type: c?.type ?? "telegram",
+    sendkey: "",
     enabled: c?.enabled ?? true,
-    cfg: emptyConfig(),
     subs,
-  }
-}
-
-// buildConfigByType 把 cfg 序列化成各通知方式期望的 JSON。
-function buildConfigByType(type: NotificationChannelType, cfg: ConfigState): string {
-  switch (type) {
-    case "telegram":
-      return JSON.stringify({ bot_token: cfg.bot_token, chat_id: cfg.chat_id })
-    case "wecom":
-      return JSON.stringify({ webhook_url: cfg.webhook_url })
   }
 }
 
@@ -144,10 +124,6 @@ export function NotificationFormModal({
     }
   }, [visible, channel])
 
-  function updateCfg(patch: Partial<ConfigState>) {
-    setForm((f) => ({ ...f, cfg: { ...f.cfg, ...patch } }))
-  }
-
   function addSub() {
     setForm((f) => ({
       ...f,
@@ -170,7 +146,17 @@ export function NotificationFormModal({
   async function handleOk() {
     setError(null)
     try {
-      if (!form.name.trim()) throw new Error("请填写渠道名")
+      const name = form.name.trim()
+      if (!name) throw new Error("请填写渠道名")
+
+      const sendkey = form.sendkey.trim()
+      if (!isEdit && !sendkey) {
+        throw new Error("请填写 SendKey")
+      }
+      if (sendkey && !SENDKEY_PATTERN.test(sendkey)) {
+        throw new Error("SendKey 格式不正确，应为 scx-UID-密钥")
+      }
+
       // 未选渠道的订阅规则不能保存
       for (const s of form.subs) {
         if (!s.all_channels && s.channel_ids.length === 0) {
@@ -180,15 +166,6 @@ export function NotificationFormModal({
           throw new Error("指定事件时至少选一个事件")
         }
       }
-      const hasConfigInput =
-        form.type === "telegram" ? !!(form.cfg.bot_token || form.cfg.chat_id) : !!form.cfg.webhook_url
-      if (!isEdit) {
-        if (form.type === "telegram" && (!form.cfg.bot_token || !form.cfg.chat_id)) {
-          throw new Error("请填写 Bot Token 和 Chat ID")
-        }
-        if (form.type === "wecom" && !form.cfg.webhook_url) throw new Error("请填写 Webhook URL")
-      }
-      const configJSON = !isEdit || hasConfigInput ? buildConfigByType(form.type, form.cfg) : ""
 
       const subscriptions = JSON.stringify(
         form.subs.map((s) => {
@@ -205,12 +182,14 @@ export function NotificationFormModal({
       )
 
       const body: Record<string, unknown> = {
-        name: form.name,
-        type: form.type,
+        name,
+        type: NOTIFY_TYPE,
         enabled: form.enabled,
         subscriptions,
       }
-      if (configJSON) body.config = configJSON
+      if (!isEdit || !!sendkey) {
+        body.config = JSON.stringify({ sendkey })
+      }
 
       setSubmitting(true)
       if (isEdit) {
@@ -228,7 +207,6 @@ export function NotificationFormModal({
   }
 
   const channelOptions = (channels.data ?? []).map((c) => ({ id: c.id, name: c.name }))
-  const configHint = isEdit ? "编辑时留空保留原值" : undefined
 
   return (
     <Modal.Backdrop
@@ -251,85 +229,31 @@ export function NotificationFormModal({
                 isRequired
                 isDisabled={submitting}
                 value={form.name}
-                onChange={(v) => setForm({ ...form, name: v })}
+                onChange={(v) => setForm((f) => ({ ...f, name: v }))}
               >
                 <Label>渠道名</Label>
-                <Input placeholder="例如：TG-运维群" />
+                <Input placeholder="例如：Server酱-主力" />
               </TextField>
 
-              <Select
+              <TextField
                 variant="secondary"
                 fullWidth
-                value={form.type}
-                onChange={(k) => k != null && setForm({ ...form, type: String(k) as NotificationChannelType, cfg: emptyConfig() })}
-                isDisabled={isEdit || submitting}
+                isRequired={!isEdit}
+                isDisabled={submitting}
+                value={form.sendkey}
+                onChange={(v) => setForm((f) => ({ ...f, sendkey: v }))}
               >
-                <Label>类型</Label>
-                <Select.Trigger>
-                  <Select.Value />
-                  <Select.Indicator />
-                </Select.Trigger>
-                <Select.Popover>
-                  <ListBox>
-                    <ListBox.Item id="telegram" textValue="Telegram">
-                      Telegram
-                      <ListBox.ItemIndicator />
-                    </ListBox.Item>
-                    <ListBox.Item id="wecom" textValue="企业微信">
-                      企业微信
-                      <ListBox.ItemIndicator />
-                    </ListBox.Item>
-                  </ListBox>
-                </Select.Popover>
-                {isEdit ? <Description>类型创建后不可修改</Description> : null}
-              </Select>
-
-              {form.type === "telegram" ? (
-                <>
-                  <TextField
-                    variant="secondary"
-                    fullWidth
-                    isRequired={!isEdit}
-                    isDisabled={submitting}
-                    value={form.cfg.bot_token}
-                    onChange={(v) => updateCfg({ bot_token: v })}
-                  >
-                    <Label>Bot Token</Label>
-                    <PasswordInput variant="secondary" fullWidth placeholder="123456:ABC-..." />
-                    {configHint ? <Description>{configHint}</Description> : null}
-                  </TextField>
-                  <TextField
-                    variant="secondary"
-                    fullWidth
-                    isRequired={!isEdit}
-                    isDisabled={submitting}
-                    value={form.cfg.chat_id}
-                    onChange={(v) => updateCfg({ chat_id: v })}
-                  >
-                    <Label>Chat ID</Label>
-                    <Input placeholder="-1001234567890 或 @channelname" />
-                    {configHint ? <Description>{configHint}</Description> : null}
-                  </TextField>
-                </>
-              ) : (
-                <TextField
-                  variant="secondary"
-                  fullWidth
-                  isRequired={!isEdit}
-                  isDisabled={submitting}
-                  value={form.cfg.webhook_url}
-                  onChange={(v) => updateCfg({ webhook_url: v })}
-                >
-                  <Label>Webhook URL</Label>
-                  <PasswordInput variant="secondary" fullWidth />
-                  {configHint ? <Description>{configHint}</Description> : null}
-                </TextField>
-              )}
+                <Label>{isEdit ? "SendKey（留空则不变）" : "SendKey"}</Label>
+                <PasswordInput variant="secondary" fullWidth placeholder="scx-..." />
+                <Description>
+                  在 max.ft07.com「Key 管理」中获取（形如 scx-UID-密钥），会自动通过专属入口推送，加密存储后不会回显。
+                </Description>
+              </TextField>
 
               <Surface variant="secondary" className="rounded-xl p-3">
                 <Switch
                   isSelected={form.enabled}
-                  onChange={(v) => setForm({ ...form, enabled: v })}
+                  onChange={(v) => setForm((f) => ({ ...f, enabled: v }))}
                   isDisabled={submitting}
                   className="w-full justify-between"
                 >

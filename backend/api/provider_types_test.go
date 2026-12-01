@@ -31,26 +31,44 @@ func TestNotifyChannelRejectsRemovedTypes(t *testing.T) {
 		return rec
 	}
 
-	if rec := post(`{"name":"mail","type":"email","config":"{}","enabled":true}`); rec.Code != http.StatusBadRequest {
-		t.Fatalf("email status = %d, want 400, body = %s", rec.Code, rec.Body.String())
+	for _, removed := range []string{"telegram", "wecom", "email", "feishu", "serverchan3"} {
+		if rec := post(`{"name":"` + removed + `","type":"` + removed + `","config":"{\"sendkey\":\"scx-10000-example\"}","enabled":true}`); rec.Code != http.StatusBadRequest {
+			t.Fatalf("%s create status = %d, want 400, body = %s", removed, rec.Code, rec.Body.String())
+		}
 	}
-	if rec := post(`{"name":"wecom","type":"wecom","config":"{\"webhook_url\":\"https://example.com\"}","enabled":true}`); rec.Code != http.StatusOK {
-		t.Fatalf("wecom status = %d, body = %s", rec.Code, rec.Body.String())
+	for _, badCfg := range []string{`"{}"`, `"{\"sendkey\":\"invalid-key\"}"`, `"{\"sendkey\":\"sctp10000texample\"}"`} {
+		if rec := post(`{"name":"bad","type":"serverchan_max","config":` + badCfg + `,"enabled":true}`); rec.Code != http.StatusBadRequest {
+			t.Fatalf("bad config %s create status = %d, want 400, body = %s", badCfg, rec.Code, rec.Body.String())
+		}
+	}
+	if rec := post(`{"name":"scmax","type":"serverchan_max","config":"{\"sendkey\":\"scx-10000-example\"}","enabled":true}`); rec.Code != http.StatusOK {
+		t.Fatalf("serverchan_max status = %d, body = %s", rec.Code, rec.Body.String())
 	}
 
-	req := httptest.NewRequest(http.MethodPut, "/api/notifications/channels/1", strings.NewReader(`{"name":"wecom","type":"feishu","enabled":true}`))
-	req.Header.Set("Content-Type", "application/json")
-	rec := httptest.NewRecorder()
-	r.ServeHTTP(rec, req)
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("update to feishu status = %d, want 400, body = %s", rec.Code, rec.Body.String())
+	put := func(body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPut, "/api/notifications/channels/1", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		return rec
+	}
+	for _, removed := range []string{"telegram", "wecom", "email", "feishu", "serverchan3"} {
+		if rec := put(`{"name":"scmax","type":"` + removed + `","enabled":true}`); rec.Code != http.StatusBadRequest {
+			t.Fatalf("update to %s status = %d, want 400, body = %s", removed, rec.Code, rec.Body.String())
+		}
+	}
+	if rec := put(`{"name":"scmax","type":"serverchan_max","config":"{\"sendkey\":\"bad\"}","enabled":true}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("update with bad sendkey status = %d, want 400, body = %s", rec.Code, rec.Body.String())
+	}
+	if rec := put(`{"name":"scmax","type":"serverchan_max","enabled":true}`); rec.Code != http.StatusOK {
+		t.Fatalf("update keeping existing sendkey status = %d, want 200, body = %s", rec.Code, rec.Body.String())
 	}
 	ch, err := notifies.FindChannel(1)
 	if err != nil {
 		t.Fatalf("find channel: %v", err)
 	}
-	if ch.Type != storage.NotifyWecom {
-		t.Fatalf("type = %q, want wecom", ch.Type)
+	if ch.Type != storage.NotifyServerChanMax {
+		t.Fatalf("type = %q, want serverchan_max", ch.Type)
 	}
 }
 

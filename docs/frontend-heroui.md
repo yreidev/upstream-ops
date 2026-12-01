@@ -22,7 +22,7 @@
 | 渠道 | `/channels` | 渠道列表（桌面 `.expandable-table` + `Disclosure` 展开行，移动端 `Card`）、搜索/状态/标签筛选、排序、分页、同步/全部同步、新增/编辑与测试登录（`TextField`/`TagGroup`/`Switch`）、分组倍率抽屉、全部分组弹窗、上游 API 密钥管理抽屉（`Table` 单行选择迁移）、充值、兑换码 |
 | 倍率变化 | `/rates` | 分组倍率变更流水（独立 `Table` + `Table.Footer` 分页），按渠道筛选 |
 | 上游公告 | `/announcements` | 各渠道拉取的公告列表（独立 `Table` + `Link` 触发）与 `ScrollShadow` Markdown 详情弹窗 |
-| 通知 | `/notifications` | Telegram / 企业微信通知渠道管理（独立 `Table`）、订阅规则编辑器与 `Accordion` 可展开发送记录 |
+| 通知 | `/notifications` | Server酱 Max 通知渠道管理（独立 `Table`）、订阅规则编辑器与 `Accordion` 可展开发送记录 |
 | 打码平台 | `/captcha` | YesCaptcha 配置管理（独立 `Table`）与余额刷新 |
 | 后台任务 | `/jobs` | 手动同步/测试登录及定时任务的执行历史（`.expandable-table` + `Accordion` 按需轮询分步事件） |
 | 监控日志 | `/monitor-logs` | 每次登录/会话/余额/消费/倍率采集日志（独立 `Table` + `Table.Footer` 分页），按渠道/任务/结果/条数筛选 |

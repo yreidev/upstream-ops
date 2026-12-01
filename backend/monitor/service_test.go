@@ -60,24 +60,23 @@ func TestRefreshRatesSyncAnnouncementsAndNotify(t *testing.T) {
 	webhookSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		webhookHits.Add(1)
 		var body struct {
-			Markdown struct {
-				Content string `json:"content"`
-			} `json:"markdown"`
+			Title string `json:"title"`
+			Desp  string `json:"desp"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			t.Fatalf("decode webhook: %v", err)
 		}
-		if !strings.Contains(body.Markdown.Content, "demo 公告 · 公告二") {
-			t.Fatalf("webhook content = %q, want announcement", body.Markdown.Content)
+		if !strings.Contains(body.Title, "demo 公告 · 公告二") || !strings.Contains(body.Desp, "新增公告") {
+			t.Fatalf("webhook payload = %+v, want announcement", body)
 		}
-		_, _ = w.Write([]byte(`{"ok":true}`))
+		_, _ = w.Write([]byte(`{"pushid":"1"}`))
 	}))
 	defer webhookSrv.Close()
 
 	if err := notifies.CreateChannel(&storage.NotificationChannel{
-		Name:         "wecom",
-		Type:         storage.NotifyWecom,
-		ConfigCipher: mustEncrypt(t, cipher, `{"webhook_url":"`+webhookSrv.URL+`"}`),
+		Name:         "scmax",
+		Type:         storage.NotifyServerChanMax,
+		ConfigCipher: mustEncrypt(t, cipher, `{"sendkey":"scx-10000-test","endpoint":"`+webhookSrv.URL+`"}`),
 		Enabled:      true,
 	}); err != nil {
 		t.Fatalf("create notify channel: %v", err)
@@ -175,14 +174,19 @@ func TestRefreshRatesSkipsAnnouncementsWhenIgnored(t *testing.T) {
 	var webhookHits atomic.Int32
 	webhookSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		webhookHits.Add(1)
-		_, _ = w.Write([]byte(`{"ok":true}`))
+		var body struct {
+			Title string `json:"title"`
+			Desp  string `json:"desp"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		_, _ = w.Write([]byte(`{"pushid":"1"}`))
 	}))
 	defer webhookSrv.Close()
 
 	if err := notifies.CreateChannel(&storage.NotificationChannel{
-		Name:         "wecom",
-		Type:         storage.NotifyWecom,
-		ConfigCipher: mustEncrypt(t, cipher, `{"webhook_url":"`+webhookSrv.URL+`"}`),
+		Name:         "scmax",
+		Type:         storage.NotifyServerChanMax,
+		ConfigCipher: mustEncrypt(t, cipher, `{"sendkey":"scx-10000-test","endpoint":"`+webhookSrv.URL+`"}`),
 		Enabled:      true,
 	}); err != nil {
 		t.Fatalf("create notify channel: %v", err)
@@ -263,14 +267,19 @@ func TestRefreshRatesEmitsRateAddedAndRemoved(t *testing.T) {
 	var webhookHits atomic.Int32
 	webhookSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		webhookHits.Add(1)
-		_, _ = w.Write([]byte(`{"ok":true}`))
+		var body struct {
+			Title string `json:"title"`
+			Desp  string `json:"desp"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		_, _ = w.Write([]byte(`{"pushid":"1"}`))
 	}))
 	defer webhookSrv.Close()
 
 	if err := notifies.CreateChannel(&storage.NotificationChannel{
-		Name:         "wecom",
-		Type:         storage.NotifyWecom,
-		ConfigCipher: mustEncrypt(t, cipher, `{"webhook_url":"`+webhookSrv.URL+`"}`),
+		Name:         "scmax",
+		Type:         storage.NotifyServerChanMax,
+		ConfigCipher: mustEncrypt(t, cipher, `{"sendkey":"scx-10000-test","endpoint":"`+webhookSrv.URL+`"}`),
 		Enabled:      true,
 	}); err != nil {
 		t.Fatalf("create notify channel: %v", err)
@@ -409,14 +418,19 @@ func TestRefreshRatesAfterChannelReuseDoesNotEmitOldStructureChange(t *testing.T
 	var webhookHits atomic.Int32
 	webhookSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		webhookHits.Add(1)
-		_, _ = w.Write([]byte(`{"ok":true}`))
+		var body struct {
+			Title string `json:"title"`
+			Desp  string `json:"desp"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		_, _ = w.Write([]byte(`{"pushid":"1"}`))
 	}))
 	defer webhookSrv.Close()
 
 	if err := notifies.CreateChannel(&storage.NotificationChannel{
-		Name:         "wecom",
-		Type:         storage.NotifyWecom,
-		ConfigCipher: mustEncrypt(t, cipher, `{"webhook_url":"`+webhookSrv.URL+`"}`),
+		Name:         "scmax",
+		Type:         storage.NotifyServerChanMax,
+		ConfigCipher: mustEncrypt(t, cipher, `{"sendkey":"scx-10000-test","endpoint":"`+webhookSrv.URL+`"}`),
 		Enabled:      true,
 	}); err != nil {
 		t.Fatalf("create notify channel: %v", err)
@@ -519,14 +533,19 @@ func TestRateEventSubscriptionFiltersGroups(t *testing.T) {
 	var webhookHits atomic.Int32
 	webhookSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		webhookHits.Add(1)
-		_, _ = w.Write([]byte(`{"ok":true}`))
+		var body struct {
+			Title string `json:"title"`
+			Desp  string `json:"desp"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		_, _ = w.Write([]byte(`{"pushid":"1"}`))
 	}))
 	defer webhookSrv.Close()
 
 	if err := notifies.CreateChannel(&storage.NotificationChannel{
-		Name:          "wecom",
-		Type:          storage.NotifyWecom,
-		ConfigCipher:  mustEncrypt(t, cipher, `{"webhook_url":"`+webhookSrv.URL+`"}`),
+		Name:          "scmax",
+		Type:          storage.NotifyServerChanMax,
+		ConfigCipher:  mustEncrypt(t, cipher, `{"sendkey":"scx-10000-test","endpoint":"`+webhookSrv.URL+`"}`),
 		Subscriptions: `[{"channel_id":1,"mode":"groups","groups":["beta"]}]`,
 		Enabled:       true,
 	}); err != nil {
@@ -651,18 +670,17 @@ func TestRefreshBalanceCostFailureKeepsBalanceAlertAndDefersFailure(t *testing.T
 	var subjects []string
 	webhookSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
-			Markdown struct {
-				Content string `json:"content"`
-			} `json:"markdown"`
+			Title string `json:"title"`
+			Desp  string `json:"desp"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&body)
-		subjects = append(subjects, strings.SplitN(body.Markdown.Content, "\n", 2)[0])
-		_, _ = w.Write([]byte(`{"errcode":0,"errmsg":"ok"}`))
+		subjects = append(subjects, body.Title)
+		_, _ = w.Write([]byte(`{"pushid":"1"}`))
 	}))
 	defer webhookSrv.Close()
 	if err := notifies.CreateChannel(&storage.NotificationChannel{
-		Name: "wecom", Type: storage.NotifyWecom, Enabled: true,
-		ConfigCipher: mustEncrypt(t, cipher, `{"webhook_url":"`+webhookSrv.URL+`"}`),
+		Name: "scmax", Type: storage.NotifyServerChanMax, Enabled: true,
+		ConfigCipher: mustEncrypt(t, cipher, `{"sendkey":"scx-10000-test","endpoint":"`+webhookSrv.URL+`"}`),
 	}); err != nil {
 		t.Fatalf("create notify channel: %v", err)
 	}
@@ -699,7 +717,7 @@ func TestRefreshBalanceCostFailureKeepsBalanceAlertAndDefersFailure(t *testing.T
 	if err := svc.RefreshBalance(context.Background(), ch); err == nil || !strings.Contains(err.Error(), "status 500") {
 		t.Fatalf("RefreshBalance err = %v, want cost failure", err)
 	}
-	if len(subjects) != 1 || subjects[0] != "**sub 余额低于阈值**" {
+	if len(subjects) != 1 || subjects[0] != "sub 余额低于阈值" {
 		t.Fatalf("notifications = %q, want only the balance alert (first cost failure is deferred)", subjects)
 	}
 

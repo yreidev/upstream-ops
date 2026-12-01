@@ -2,9 +2,9 @@
 
 > 本项目基于 [worryzyy/upstream-hub](https://github.com/worryzyy/upstream-hub) 二次开发，感谢原作者 [@worryzyy](https://github.com/worryzyy) 的开源工作。
 
-> 本仓库 [yreidev/upstream-ops](https://github.com/yreidev/upstream-ops) 是 fork 自 [bejix/upstream-ops](https://github.com/bejix/upstream-ops) 的**自用精简版**，只保留我自己用得到的功能：去掉了请求转发网关、Sub2API 订阅管理、全局代理和 MySQL 支持，通知渠道只保留 Telegram 与企业微信，打码平台只保留 YesCaptcha。需要完整功能请使用上游仓库。
+> 本仓库 [yreidev/upstream-ops](https://github.com/yreidev/upstream-ops) 是 fork 自 [bejix/upstream-ops](https://github.com/bejix/upstream-ops) 的**自用精简版**，只保留我自己用得到的功能：去掉了请求转发网关、Sub2API 订阅管理、全局代理和 MySQL 支持，通知渠道只保留 [Server酱 Max](https://max.ft07.com/)，打码平台只保留 YesCaptcha。需要完整功能请使用上游仓库。
 
-> UpstreamOps 是一个面向 NewAPI / Sub2API 上游站点的集中监控与运维面板，用来统一管理上游账号、查看余额与消费、同步模型倍率、追踪倍率变化、维护上游 API Key、发起充值/兑换，并通过 Telegram / 企业微信推送余额告警、倍率变更、登录异常、监控异常和上游公告。
+> UpstreamOps 是一个面向 NewAPI / Sub2API 上游站点的集中监控与运维面板，用来统一管理上游账号、查看余额与消费、同步模型倍率、追踪倍率变化、维护上游 API Key、发起充值/兑换，并通过 Server酱 Max 推送余额告警、倍率变更、登录异常、监控异常和上游公告。
 
 
 ## ❤️赞助商
@@ -61,7 +61,7 @@ UpstreamOps 主要解决这些痛点：
 
 ![上游公告](docs/images/announcement.png)
 
-通知：Telegram、企业微信通知渠道和发送记录。
+通知：Server酱 Max 通知渠道和发送记录。
 
 ![通知](docs/images/notifications.png)
 
@@ -151,10 +151,7 @@ UpstreamOps 主要解决这些痛点：
 
 ### 通知渠道
 
-支持以下通知渠道：
-
-- Telegram
-- 企业微信
+只支持 [Server酱 Max](https://max.ft07.com/)（`serverchan_max`）。
 
 通知渠道支持订阅过滤：
 
@@ -444,33 +441,21 @@ Token 模式凭据：
 
 ## 通知渠道配置
 
-通知渠道的 Bot Token、Webhook 地址等敏感配置会加密保存。新增或编辑通知渠道时，按渠道类型填写对应 JSON。
+通知渠道的 `SendKey` 会使用 `APP_SECRET` 加密保存，保存后不会回显。只支持 [Server酱 Max](https://max.ft07.com/)（类型 `serverchan_max`），在前端弹窗直接填写 `SendKey` 即可；底层配置 JSON 示例：
 
-### Telegram
-
-```json
-{
-	"bot_token": "1234567890:AAEh...",
-	"chat_id": "-1001234567890"
-}
-```
-
-- `bot_token`：从 Telegram 的 `@BotFather` 创建机器人后获取。
-- `chat_id`：接收消息的私聊、群组或频道 ID。
-
-消息用 HTML 格式发送，分组名里的 `_`、`*` 等字符不会导致解析失败；正文超长会截断。Telegram 返回 429 时按它给的 `retry_after` 等待后重试，返回 400、401、403、404 不再重试。发送失败的错误信息不含 Bot Token。
-
-### 企业微信
+### Server酱 Max
 
 ```json
 {
-	"webhook_url": "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=xxxx"
+	"sendkey": "scx-10000-xxxx"
 }
 ```
 
-填写群机器人的完整 Webhook URL。
-
-发送结果以接口返回的 `errcode` 为准（HTTP 状态总是 200）：限频（45009）等一分钟后重试，Webhook 无效（93000）、参数错误（40058）不再重试。markdown 内容超过 4096 字节会截断。发送失败的错误信息不含 Webhook key。
+- `sendkey`：在 `https://max.ft07.com/`「Key 管理」中获取，格式为 `scx-<UID>-<密钥>`（例如 `scx-10000-xxxx`）。
+- 专属推送入口：程序会从 `scx-<UID>-<密钥>` 自动推导账号专属入口 `https://<UID>.max.ft07.com/v1/send`（例如 `https://10000.max.ft07.com/v1/send`），无需手动填写推送地址，通过 `Authorization: Bearer <SendKey>` 发送 JSON 请求。
+- 内容渲染与截断：正文 `desp` 原生按 GFM Markdown（支持单回车换行）渲染；发送前会将标题 `title` 规整并限制在 100 字以内（超出截断为前 99 字加 `…`），正文超过 32KB（32768 UTF-8 字节）时按 UTF-8 字符边界安全截断。
+- 限频与重试策略：触发每分钟限频（HTTP `429`、`rate_limited`）时按响应给出的 `retry_after`（或 `Retry-After` 响应头）退避等待后重试；触发 24 小时防火墙拦截（HTTP `429` 且为 `too_many_requests` 或空响应体）以及鉴权、封禁、参数或体积错误（`400` / `401` / `403` / `404` / `413`）时不再重试，避免消耗单 Key 滚动 24 小时请求配额。
+- 脱敏保护：发送失败的错误信息与通知日志不会暴露请求地址，任何出现的密钥都会脱敏为 `scx-***`。
 
 ## 订阅规则
 
@@ -506,7 +491,7 @@ Token 模式凭据：
 - 分组过滤不影响公告事件。
 - 只要订阅命中该上游且 `events` 为空或包含 `announcement`，公告就会推送。
 
-通知发送记录在“通知”页分页查看，总览页展示最近几条，点一行可以展开正文和失败原因。所有通知标题统一使用 `[AI 聚合监控]` 前缀，方便在 Telegram、企业微信中做过滤和归档。
+通知发送记录在“通知”页分页查看，总览页展示最近几条，点一行可以展开正文和失败原因。所有通知标题统一使用 `[AI 聚合监控]` 前缀（可在系统设置修改），方便在 Server酱 Max 中做过滤和归档。
 
 ## 通知事件类型
 
@@ -531,7 +516,7 @@ Token 模式凭据：
 - 恢复后发送一条 `recovered` 通知，注明连续失败次数和持续时间；没有发过失败通知的不发恢复通知。
 - 连续失败计数保存在数据库表 `notification_failure_states`，重启不丢。
 
-从旧版本升级时会做一次性迁移：选中了当时全部上游的订阅规则改为“全部渠道”；事件列表非空的规则补上 `login_failed`、`monitor_failed`、`recovered`，去掉已移除功能的事件；旧通知日志错误信息里的 Telegram Bot Token、企业微信 Webhook key 会被替换成 `***`。
+升级与启动迁移说明：每次启动时会自动清理不再支持的旧通知渠道类型（`notification_channels` 仅保留 `serverchan_max`，历史遗留的旧渠道配置会被删除；历史通知发送记录原样保留，按保留天数自然过期）。此外，从早期旧版本升级时还会做历史一次性迁移：选中了当时全部上游的订阅规则改为“全部渠道”；事件列表非空的规则补上 `login_failed`、`monitor_failed`、`recovered`，去掉已移除功能的事件；旧通知日志错误信息里的 Telegram Bot Token、企业微信 Webhook key 会被替换成 `***`。
 
 ## 上游公告同步说明
 

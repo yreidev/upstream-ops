@@ -250,8 +250,8 @@ func (d *Dispatcher) withNotificationPrefix(msg Message) Message {
 // 重试策略：
 //   - 最多 SendMaxAttempts 次（含首发）
 //   - 退避 = 2^(attempt-1) * 1s，上限 30s（即 1s / 2s / 4s / 8s / 16s / 30s ...）
-//   - 平台明确要求等待（SendError.RetryAfter，如 Telegram 429）时按它等；超过 maxRetryAfter 就不再重试
-//   - 平台明确拒绝（SendError.Permanent，如 token 无效、群聊不存在）时不重试
+//   - 平台明确要求等待（SendError.RetryAfter，如 Server酱 Max 429 限频）时按它等；超过 maxRetryAfter 就不再重试
+//   - 平台明确拒绝（SendError.Permanent，如 SendKey 无效、参数错误、24 小时防火墙拦截）时不重试
 //   - ctx 被取消时立即返回，不再等待
 func (d *Dispatcher) sendWithRetry(ctx context.Context, channelName string, n Notifier, msg Message) error {
 	maxAttempts := d.Policy().SendMaxAttempts

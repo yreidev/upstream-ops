@@ -9,7 +9,7 @@ export type CredentialMode = "password" | "token"
 
 export type RechargeMultiplierMode = "divide" | "multiply"
 
-export type NotificationChannelType = "telegram" | "wecom"
+export type NotificationChannelType = "serverchan_max"
 
 export type CaptchaProviderType = "yescaptcha"
 

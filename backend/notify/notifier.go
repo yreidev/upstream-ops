@@ -1,6 +1,6 @@
 // Package notify 通知发送统一接口与 Dispatcher。
 //
-// 支持 Telegram Bot 与企业微信群机器人，每种类型走 ConfigCipher 里的 JSON 字段。
+// 支持 Server酱 Max（max.ft07.com），渠道凭据加密保存在 ConfigCipher 的 JSON 字段中。
 package notify
 
 import (
@@ -57,6 +57,18 @@ func Supported(t storage.NotificationChannelType) bool {
 	return ok
 }
 
+// ValidateConfig 校验指定通知渠道类型的配置 JSON 是否合法。
+func ValidateConfig(t storage.NotificationChannelType, rawConfig string) error {
+	mu.RLock()
+	f, ok := registry[t]
+	mu.RUnlock()
+	if !ok {
+		return fmt.Errorf("unknown notifier type: %s", t)
+	}
+	_, err := f(rawConfig)
+	return err
+}
+
 // Build 根据存储模型 + 已解密配置构造 Notifier。
 func Build(c *storage.NotificationChannel, decryptedConfig string) (Notifier, error) {
 	if c == nil {
@@ -77,16 +89,16 @@ const sendTimeout = 15 * time.Second
 // SendError 是通知平台明确给出结果的发送失败，告诉 Dispatcher 要不要、隔多久重试。
 type SendError struct {
 	Err error
-	// RetryAfter 平台要求的等待时间（Telegram 429 的 parameters.retry_after、企业微信 45009 限频）。
+	// RetryAfter 平台要求的等待时间（如 Server酱 Max 429 rate_limited 的 retry_after）。
 	RetryAfter time.Duration
-	// Permanent 重试也不会成功：token / webhook 无效、群聊不存在、参数错误等。
+	// Permanent 重试也不会成功：SendKey 无效/禁用、专属域名不匹配、参数错误、24 小时防火墙拦截等。
 	Permanent bool
 }
 
 func (e *SendError) Error() string { return e.Err.Error() }
 func (e *SendError) Unwrap() error { return e.Err }
 
-// requestError 去掉 HTTP 客户端错误里的请求 URL（Telegram bot token、企业微信 key 都在 URL 里），只留底层原因。
+// requestError 去掉 HTTP 客户端错误里的请求 URL（避免暴露专属入口地址或参数），只留底层原因。
 func requestError(platform string, err error) error {
 	var urlErr *url.Error
 	if errors.As(err, &urlErr) {

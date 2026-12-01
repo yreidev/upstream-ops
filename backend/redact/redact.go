@@ -1,7 +1,6 @@
 // Package redact 把错误信息里夹带的通知渠道密钥抹掉，再写日志或落库。
 //
-// Go 的 HTTP 客户端出错时会把完整请求 URL 拼进错误信息（*url.Error），
-// Telegram 的 bot token 和企业微信机器人的 key 都在 URL 里，不处理就会原样进日志。
+// 兼容历史通知记录（Telegram bot URL、?key= 参数）以及当前 Server酱 Max 的 scx- SendKey。
 package redact
 
 import "regexp"
@@ -9,10 +8,12 @@ import "regexp"
 const mask = "***"
 
 var patterns = []*regexp.Regexp{
-	// https://api.telegram.org/bot<token>/sendMessage、/file/bot<token>/...
+	// 历史迁移兼容：https://api.telegram.org/bot<token>/sendMessage、/file/bot<token>/...
 	regexp.MustCompile(`(?i)(api\.telegram\.org/(?:file/)?bot)[^/\s"']+`),
-	// 企业微信机器人 https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=<key>
+	// 历史迁移与通用查询参数兼容：https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=<key>
 	regexp.MustCompile(`(?i)([?&]key=)[^&\s"']+`),
+	// Server酱 Max SendKey：scx-<uid>-<secret>
+	regexp.MustCompile(`\b(scx-)[A-Za-z0-9]+-[A-Za-z0-9_-]+`),
 }
 
 // Secrets 返回抹掉已知密钥后的文本。
