@@ -1,6 +1,6 @@
 // Package notify 通知发送统一接口与 Dispatcher。
 //
-// 支持 Server酱 Max（max.ft07.com），渠道凭据加密保存在 ConfigCipher 的 JSON 字段中。
+// 支持 Server酱 Max（https://max.ft07.com/），渠道配置加密存放在 ConfigCipher 的 JSON 字段中。
 package notify
 
 import (
@@ -14,18 +14,36 @@ import (
 	"github.com/yreidev/upstream-ops/backend/storage"
 )
 
+// MessageLink 附在通知正文底部的快捷外部链接（仅公网 https://）。
+type MessageLink struct {
+	Label string
+	URL   string
+}
+
+// ActionButton Server酱 Max ActionMotion 独占段落交互按钮。
+type ActionButton struct {
+	Label string
+	Href  string // sccall://...（已含 sc.button=1 等参数）
+}
+
 // Message 待发送的通知消息。
 //
 // ChannelID / ModelName 用于 Dispatcher 做订阅过滤：
 //   - ChannelID = 来源上游 ID，0 表示系统消息或测试发送，跳过订阅过滤
 //   - ModelName = 倍率相关事件填写当前分组名
 type Message struct {
-	Event     storage.NotificationEvent
-	ChannelID uint
-	ModelName string
-	Subject   string
-	Body      string
-	Extra     map[string]any
+	Event        storage.NotificationEvent
+	ChannelID    uint
+	ChannelName  string
+	SiteURL      string
+	ModelName    string
+	Subject      string
+	Short        string
+	Body         string
+	Tags         []string
+	Links        []MessageLink
+	ActionButton *ActionButton
+	Extra        map[string]any
 }
 
 // Notifier 通知渠道抽象。
@@ -57,7 +75,7 @@ func Supported(t storage.NotificationChannelType) bool {
 	return ok
 }
 
-// ValidateConfig 校验指定通知渠道类型的配置 JSON 是否合法。
+// ValidateConfig 校验指定通知渠道类型的明文 JSON 配置是否合法。
 func ValidateConfig(t storage.NotificationChannelType, rawConfig string) error {
 	mu.RLock()
 	f, ok := registry[t]
@@ -89,16 +107,16 @@ const sendTimeout = 15 * time.Second
 // SendError 是通知平台明确给出结果的发送失败，告诉 Dispatcher 要不要、隔多久重试。
 type SendError struct {
 	Err error
-	// RetryAfter 平台要求的等待时间（如 Server酱 Max 429 rate_limited 的 retry_after）。
+	// RetryAfter 平台要求的等待时间（如 Server酱 Max 429 rate_limited 返回的 retry_after / Retry-After）。
 	RetryAfter time.Duration
-	// Permanent 重试也不会成功：SendKey 无效/禁用、专属域名不匹配、参数错误、24 小时防火墙拦截等。
+	// Permanent 重试也不会成功：SendKey 无效/停用、账号封禁、专属域名不匹配、参数错误或 24h 防火墙拦截等。
 	Permanent bool
 }
 
 func (e *SendError) Error() string { return e.Err.Error() }
 func (e *SendError) Unwrap() error { return e.Err }
 
-// requestError 去掉 HTTP 客户端错误里的请求 URL（避免暴露专属入口地址或参数），只留底层原因。
+// requestError 去掉 HTTP 客户端错误里的请求 URL，只留底层原因。
 func requestError(platform string, err error) error {
 	var urlErr *url.Error
 	if errors.As(err, &urlErr) {

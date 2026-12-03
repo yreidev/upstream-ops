@@ -70,7 +70,8 @@ func (rc RateChange) ChangePctAbove(minPct float64) bool {
 	return pct >= minPct
 }
 
-// BuildRateNotificationBatchMessage 把整轮扫描的渠道变化合并为一条 CommonMark 消息。
+// BuildRateNotificationBatchMessage 把整轮扫描的渠道变化合并为一条 CommonMark 消息，
+// 并同时生成通知栏摘要 Short 与涉及的渠道名 Tags。
 func BuildRateNotificationBatchMessage(batch RateNotificationBatch) Message {
 	if batch.Empty() {
 		return Message{}
@@ -86,18 +87,60 @@ func BuildRateNotificationBatchMessage(batch RateNotificationBatch) Message {
 	writeRateNotificationSection(&b, "移除分组", batch.Removed, func(c RateChange) string {
 		return fmt.Sprintf("原倍率：`%gx`", c.OldRatio)
 	})
-	channels := make(map[uint]struct{})
+	channelSet := make(map[uint]struct{})
+	channelTags := make([]string, 0, 4)
+	seenNames := make(map[string]struct{})
 	for _, items := range [][]ChannelRateChange{batch.Changed, batch.Added, batch.Removed} {
 		for _, item := range items {
-			channels[item.ChannelID] = struct{}{}
+			channelSet[item.ChannelID] = struct{}{}
+			if name := strings.TrimSpace(item.ChannelName); name != "" {
+				if _, ok := seenNames[name]; !ok {
+					seenNames[name] = struct{}{}
+					channelTags = append(channelTags, name)
+				}
+			}
 		}
 	}
 	total := len(batch.Changed) + len(batch.Added) + len(batch.Removed)
-	return Message{
-		Event:   storage.EventRateChanged,
-		Subject: fmt.Sprintf("【渠道分组变动】%d 个渠道 · %d 项", len(channels), total),
-		Body:    b.String(),
+	ev := storage.EventRateChanged
+	if len(batch.Changed) == 0 && (len(batch.Added) > 0 || len(batch.Removed) > 0) {
+		// 保持日志与前端渲染的一致性：整轮批量通知统一使用 rate_changed（NotificationBody 按 Markdown 渲染）
+		ev = storage.EventRateChanged
 	}
+	return Message{
+		Event:   ev,
+		Subject: fmt.Sprintf("【渠道分组变动】%d 个渠道 · %d 项", len(channelSet), total),
+		Short:   buildRateBatchShortSummary(batch, total),
+		Body:    b.String(),
+		Tags:    channelTags,
+	}
+}
+
+func buildRateBatchShortSummary(batch RateNotificationBatch, total int) string {
+	const maxItems = 3
+	snippets := make([]string, 0, maxItems)
+	appendItem := func(text string) {
+		if len(snippets) < maxItems {
+			snippets = append(snippets, text)
+		}
+	}
+	for _, item := range batch.Changed {
+		appendItem(fmt.Sprintf("%s %s %gx→%gx", item.ChannelName, item.Change.GroupName, item.Change.OldRatio, item.Change.NewRatio))
+	}
+	for _, item := range batch.Added {
+		appendItem(fmt.Sprintf("%s 新增 %s(%gx)", item.ChannelName, item.Change.GroupName, item.Change.NewRatio))
+	}
+	for _, item := range batch.Removed {
+		appendItem(fmt.Sprintf("%s 移除 %s", item.ChannelName, item.Change.GroupName))
+	}
+	if len(snippets) == 0 {
+		return ""
+	}
+	summary := strings.Join(snippets, "；")
+	if total > len(snippets) {
+		summary += fmt.Sprintf(" 等 %d 项", total)
+	}
+	return summary
 }
 
 func writeRateNotificationSection(b *strings.Builder, title string, items []ChannelRateChange, detail func(RateChange) string) {

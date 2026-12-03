@@ -441,21 +441,24 @@ Token 模式凭据：
 
 ## 通知渠道配置
 
-通知渠道的 `SendKey` 会使用 `APP_SECRET` 加密保存，保存后不会回显。只支持 [Server酱 Max](https://max.ft07.com/)（类型 `serverchan_max`），在前端弹窗直接填写 `SendKey` 即可；底层配置 JSON 示例：
+通知渠道的 `SendKey` 会使用 `APP_SECRET` 加密保存，保存后不会回显。只支持 [Server酱 Max](https://max.ft07.com/)（类型 `serverchan_max`），在前端弹窗直接填写 `SendKey` 与可选附加标签即可；底层配置 JSON 示例：
 
 ### Server酱 Max
 
 ```json
 {
-	"sendkey": "scx-10000-xxxx"
+	"sendkey": "scx-10000-AbCdEfGhIjKlMnOpQrStUv12",
+	"tags": ["生产", "紧急"]
 }
 ```
 
-- `sendkey`：在 `https://max.ft07.com/`「Key 管理」中获取，格式为 `scx-<UID>-<密钥>`（例如 `scx-10000-xxxx`）。
-- 专属推送入口：程序会从 `scx-<UID>-<密钥>` 自动推导账号专属入口 `https://<UID>.max.ft07.com/v1/send`（例如 `https://10000.max.ft07.com/v1/send`），无需手动填写推送地址，通过 `Authorization: Bearer <SendKey>` 发送 JSON 请求。
-- 内容渲染与截断：正文 `desp` 原生按 GFM Markdown（支持单回车换行）渲染；发送前会将标题 `title` 规整并限制在 100 字以内（超出截断为前 99 字加 `…`），正文超过 32KB（32768 UTF-8 字节）时按 UTF-8 字符边界安全截断。
-- 限频与重试策略：触发每分钟限频（HTTP `429`、`rate_limited`）时按响应给出的 `retry_after`（或 `Retry-After` 响应头）退避等待后重试；触发 24 小时防火墙拦截（HTTP `429` 且为 `too_many_requests` 或空响应体）以及鉴权、封禁、参数或体积错误（`400` / `401` / `403` / `404` / `413`）时不再重试，避免消耗单 Key 滚动 24 小时请求配额。
-- 脱敏保护：发送失败的错误信息与通知日志不会暴露请求地址，任何出现的密钥都会脱敏为 `scx-***`。
+- `sendkey`：在 `https://max.ft07.com/`「Key 管理」中获取，严格校验 `scx-<数字UID>-<密钥>` 格式（`scx-` 小写前缀、正整数 UID、16~64 位字母数字密钥）。
+- 专属推送入口：程序会从 `scx-<数字UID>-<密钥>` 自动推导账号专属入口 `https://<UID>.max.ft07.com/v1/send`（例如 `https://10000.max.ft07.com/v1/send`），无需手动填写推送地址，通过 `Authorization: Bearer <SendKey>` 发送 JSON 请求。
+- 消息标签（`tags`）：每次发送会自动附带「事件类型标签 + 上游渠道名标签」，并与通知渠道上配置的附加标签合并去重（单个标签不超过 32 字，单条消息最多 10 个标签），可在 Server酱 Max App 中点击筛选或长按置顶。
+- 通知栏摘要（`short`）：按事件生成高密度纯文本摘要（不超过 200 字），如低余额与阈值、前几项倍率变动明细、连续失败次数与首行原因、公告纯文本摘要，不污染展开后的正文排版。
+- ActionMotion 交互按钮（`sccall://`）与快捷跳转：当配置文件设置了公网 HTTPS 的 `server.baseURL`（如 `https://ops.example.com`）时，消息末尾会自动附带打开监控面板与公网 HTTPS 上游站点的快捷链接；针对 `balance_low`、`login_failed`、`captcha_failed`、`monitor_failed` 四类异常事件，还会额外生成独占段落的 `sccall://`「立即重新同步渠道」按钮（`sc.button=1&sc.style=primary&sc.icon=zap`），点击确认后回调免登录的 `POST /api/callbacks/channel-sync`（使用 `APP_SECRET` 做 72 小时有效期 HMAC-SHA256 签名校验，自动复用单渠道后台任务去重，并返回不超过 100 字纯文本供手机端底部提示栏展示）。
+- 公告 HTML 转 GFM Markdown 与内容截断：Server酱 Max Web 与 App 均禁用原始 HTML 且图片仅放行 `https://`，因此推送上游公告前会自动把常见 HTML 标签转换为 GFM Markdown（围栏代码块内原样保留），并将 `http://` 图片降级为普通链接、`data:` 等内联图片降级为文字标记；标题限制在 100 字以内，正文超过 32KB（32768 UTF-8 字节）时按 UTF-8 字符边界安全截断且优先完整保留底部快捷链接与交互按钮。
+- 限频、排障与脱敏保护：触发每分钟限频（HTTP `429`、`rate_limited`）时按 `retry_after`（或 `Retry-After` 响应头）退避等待后重试；触发 24 小时防火墙拦截（HTTP `429` 且为 `too_many_requests` 或空响应体）以及鉴权、封禁、参数或体积错误（`400` / `401` / `403` / `404` / `413`）时不再重试，并在错误详情与通知日志中记录响应头 `X-Request-ID` 以便排查；日志不会暴露请求地址，任何出现的密钥都会脱敏为 `scx-***`。
 
 ## 订阅规则
 

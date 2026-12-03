@@ -3,6 +3,7 @@ package notify
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/yreidev/upstream-ops/backend/redact"
@@ -74,6 +75,7 @@ const (
 type Failure struct {
 	ChannelID   uint
 	ChannelName string
+	SiteURL     string
 	Kind        FailureKind
 	Err         error
 	// Immediate 表示不用等连续失败，第一次就通知：账号密码错误、打码余额不足这类不处理不会好的错误。
@@ -114,10 +116,13 @@ func (d *Dispatcher) ReportFailure(ctx context.Context, f Failure) error {
 		return nil
 	}
 	return d.Dispatch(ctx, Message{
-		Event:     f.Kind.Event(),
-		ChannelID: f.ChannelID,
-		Subject:   failureSubject(f.ChannelName, f.Kind, "失败"),
-		Body:      failureBody(state, remind, errText),
+		Event:       f.Kind.Event(),
+		ChannelID:   f.ChannelID,
+		ChannelName: f.ChannelName,
+		SiteURL:     f.SiteURL,
+		Subject:     failureSubject(f.ChannelName, f.Kind, "失败"),
+		Short:       failureShortSummary(state, remind, errText),
+		Body:        failureBody(state, remind, errText),
 	})
 }
 
@@ -129,6 +134,18 @@ func shouldNotifyFailure(state *storage.NotificationFailureState, immediate bool
 		return true, false
 	}
 	return state.Failures >= failureNotifyThreshold && now.Sub(state.FirstFailedAt) >= failureNotifyMinSpan, false
+}
+
+func failureShortSummary(state *storage.NotificationFailureState, remind bool, errText string) string {
+	firstLine := strings.TrimSpace(strings.SplitN(strings.ReplaceAll(errText, "\r\n", "\n"), "\n", 2)[0])
+	switch {
+	case remind:
+		return fmt.Sprintf("持续未恢复（连续 %d 次）：%s", state.Failures, firstLine)
+	case state.Failures > 1:
+		return fmt.Sprintf("连续失败 %d 次：%s", state.Failures, firstLine)
+	default:
+		return firstLine
+	}
 }
 
 func failureBody(state *storage.NotificationFailureState, remind bool, errText string) string {
@@ -146,6 +163,11 @@ func failureBody(state *storage.NotificationFailureState, remind bool, errText s
 
 // ReportSuccess 记一次成功：清掉这些类别的连续失败计数；之前发过失败通知的，补发一条恢复通知。
 func (d *Dispatcher) ReportSuccess(ctx context.Context, channelID uint, channelName string, kinds ...FailureKind) error {
+	return d.ReportSuccessWithSite(ctx, channelID, channelName, "", kinds...)
+}
+
+// ReportSuccessWithSite 与 ReportSuccess 相同，但额外携带上游站点地址以生成快捷跳转链接。
+func (d *Dispatcher) ReportSuccessWithSite(ctx context.Context, channelID uint, channelName, siteURL string, kinds ...FailureKind) error {
 	if len(kinds) == 0 || channelID == 0 {
 		return nil
 	}
@@ -165,13 +187,16 @@ func (d *Dispatcher) ReportSuccess(ctx context.Context, channelID uint, channelN
 			continue
 		}
 		kind := FailureKind(state.Kind)
+		dur := formatFailureDuration(now.Sub(state.FirstFailedAt))
 		_ = d.Dispatch(ctx, Message{
-			Event:     storage.EventRecovered,
-			ChannelID: channelID,
-			Subject:   failureSubject(channelName, kind, "已恢复"),
+			Event:       storage.EventRecovered,
+			ChannelID:   channelID,
+			ChannelName: channelName,
+			SiteURL:     siteURL,
+			Subject:     failureSubject(channelName, kind, "已恢复"),
+			Short:       fmt.Sprintf("%s已恢复（此前连续失败 %d 次，持续 %s）", kind.Label(), state.Failures, dur),
 			Body: fmt.Sprintf("自 %s 起连续失败 %d 次，故障持续约 %s。\n最后一次错误：%s",
-				state.FirstFailedAt.Format("01-02 15:04"), state.Failures,
-				formatFailureDuration(now.Sub(state.FirstFailedAt)), state.LastError),
+				state.FirstFailedAt.Format("01-02 15:04"), state.Failures, dur, state.LastError),
 		})
 	}
 	return nil

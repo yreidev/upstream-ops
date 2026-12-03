@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"time"
 
@@ -15,12 +16,14 @@ import (
 
 // Dispatcher 把单条事件 fan-out 到所有启用的通知渠道，并按 Policy 做去抖。
 type Dispatcher struct {
-	repo     *storage.Notifications
-	cipher   *crypto.Cipher
-	log      *slog.Logger
-	mu       sync.RWMutex
-	policy   Policy
-	cooldown CooldownStore
+	repo           *storage.Notifications
+	cipher         *crypto.Cipher
+	log            *slog.Logger
+	mu             sync.RWMutex
+	policy         Policy
+	baseURL        string
+	callbackSecret string
+	cooldown       CooldownStore
 
 	// failureMu 串行化失败计数的读改写（见 ReportFailure / ReportSuccess）。
 	failureMu sync.Mutex
@@ -47,6 +50,26 @@ func NewDispatcherWithCooldown(repo *storage.Notifications, cipher *crypto.Ciphe
 	}
 }
 
+// EnableActionCallbacks 启用公网面板链接与 ActionMotion sccall:// 签名回调按钮。
+// UpdatePolicy 热重载不会清空这两个字段，确保设置页保存后交互按钮继续生效。
+func (d *Dispatcher) EnableActionCallbacks(baseURL, secret string) {
+	d.mu.Lock()
+	d.baseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	d.callbackSecret = secret
+	d.mu.Unlock()
+}
+
+// UpdateBaseURL 更新公网面板根地址（若配置了非空值）。
+func (d *Dispatcher) UpdateBaseURL(baseURL string) {
+	trimmed := strings.TrimRight(strings.TrimSpace(baseURL), "/")
+	if trimmed == "" {
+		return
+	}
+	d.mu.Lock()
+	d.baseURL = trimmed
+	d.mu.Unlock()
+}
+
 // Policy 返回当前策略，便于调用方做条件分支（如是否走批量路径）。
 func (d *Dispatcher) Policy() Policy {
 	d.mu.RLock()
@@ -67,6 +90,7 @@ func (d *Dispatcher) UpdatePolicy(policy Policy) {
 // 不走 Policy 过滤 / 不走重试——测试场景要求快速反馈，失败立刻显示出来。
 func (d *Dispatcher) Send(ctx context.Context, ch *storage.NotificationChannel, msg Message) error {
 	msg = d.withNotificationPrefix(msg)
+	enriched := d.withRichActions(msg)
 	cfgJSON, err := d.cipher.Decrypt(ch.ConfigCipher)
 	if err != nil {
 		return fmt.Errorf("decrypt config: %w", err)
@@ -75,7 +99,7 @@ func (d *Dispatcher) Send(ctx context.Context, ch *storage.NotificationChannel, 
 	if err != nil {
 		return err
 	}
-	err = n.Send(ctx, msg)
+	err = n.Send(ctx, enriched)
 	d.logResult(ch.ID, msg, err)
 	return err
 }
@@ -187,9 +211,6 @@ func (d *Dispatcher) suppress(msg Message) bool {
 }
 
 // fanout 广播给所有启用的通知渠道（仅给 Dispatch 用；全渠道倍率通知自行完成订阅筛选）。
-//
-// extraFilter 可选：用于在 ParseSubscriptions / AnyMatch 之后做额外裁剪；
-// 当前没有调用方传入，保留参数位是为以后扩展。
 func (d *Dispatcher) fanout(ctx context.Context, msg Message, extraFilter func(*storage.NotificationChannel) bool) error {
 	channels, err := d.repo.ListEnabledChannels()
 	if err != nil {
@@ -218,6 +239,7 @@ func (d *Dispatcher) fanout(ctx context.Context, msg Message, extraFilter func(*
 // sendOne 给单个通知渠道发送一条消息，包含"解密配置 → 构造 Notifier → 重试发送 → 写日志"。
 func (d *Dispatcher) sendOne(ctx context.Context, ch *storage.NotificationChannel, msg Message) error {
 	msg = d.withNotificationPrefix(msg)
+	enriched := d.withRichActions(msg)
 	cfgJSON, err := d.cipher.Decrypt(ch.ConfigCipher)
 	if err != nil {
 		d.logResult(ch.ID, msg, err)
@@ -228,7 +250,7 @@ func (d *Dispatcher) sendOne(ctx context.Context, ch *storage.NotificationChanne
 		d.logResult(ch.ID, msg, err)
 		return fmt.Errorf("build %s: %w", ch.Name, err)
 	}
-	sendErr := d.sendWithRetry(ctx, ch.Name, n, msg)
+	sendErr := d.sendWithRetry(ctx, ch.Name, n, enriched)
 	d.logResult(ch.ID, msg, sendErr)
 	if sendErr != nil {
 		return fmt.Errorf("send via %s: %w", ch.Name, sendErr)
@@ -245,13 +267,67 @@ func (d *Dispatcher) withNotificationPrefix(msg Message) Message {
 	return msg
 }
 
+// withRichActions 在发往外部平台前按事件补充公网面板链接、上游站点链接及 ActionMotion 重同步按钮；
+// 不修改入库的 NotificationLog.Body，保持面板内历史记录清爽。
+func (d *Dispatcher) withRichActions(msg Message) Message {
+	d.mu.RLock()
+	baseURL := d.baseURL
+	secret := d.callbackSecret
+	d.mu.RUnlock()
+
+	links := make([]MessageLink, 0, len(msg.Links)+2)
+	links = append(links, msg.Links...)
+
+	if _, ok := IsPublicHTTPSURL(baseURL); ok {
+		panelPath, panelLabel := panelLinkForEvent(msg.Event)
+		links = append(links, MessageLink{
+			Label: panelLabel,
+			URL:   baseURL + panelPath,
+		})
+	}
+	if _, ok := IsPublicHTTPSURL(msg.SiteURL); ok {
+		links = append(links, MessageLink{
+			Label: "前往上游站点",
+			URL:   strings.TrimSpace(msg.SiteURL),
+		})
+	}
+	msg.Links = links
+
+	if msg.ActionButton == nil && msg.ChannelID > 0 && shouldAttachSyncButton(msg.Event) {
+		msg.ActionButton = BuildChannelSyncActionButton(baseURL, secret, msg.ChannelID, msg.ChannelName, time.Now())
+	}
+	return msg
+}
+
+func panelLinkForEvent(ev storage.NotificationEvent) (path, label string) {
+	switch ev {
+	case storage.EventRateChanged, storage.EventRateStructureChanged, storage.EventRateAdded, storage.EventRateRemoved:
+		return "/rates", "查看倍率变化"
+	case storage.EventAnnouncement:
+		return "/announcements", "查看上游公告"
+	case "":
+		return "/notifications", "打开监控面板"
+	default:
+		return "/channels", "打开监控面板"
+	}
+}
+
+func shouldAttachSyncButton(ev storage.NotificationEvent) bool {
+	switch ev {
+	case storage.EventBalanceLow, storage.EventLoginFailed, storage.EventCaptchaFailed, storage.EventMonitorFailed:
+		return true
+	default:
+		return false
+	}
+}
+
 // sendWithRetry 指数退避重试发送。
 //
 // 重试策略：
 //   - 最多 SendMaxAttempts 次（含首发）
 //   - 退避 = 2^(attempt-1) * 1s，上限 30s（即 1s / 2s / 4s / 8s / 16s / 30s ...）
-//   - 平台明确要求等待（SendError.RetryAfter，如 Server酱 Max 429 限频）时按它等；超过 maxRetryAfter 就不再重试
-//   - 平台明确拒绝（SendError.Permanent，如 SendKey 无效、参数错误、24 小时防火墙拦截）时不重试
+//   - 平台明确要求等待（SendError.RetryAfter，如 Server酱 Max 429 rate_limited）时按它等；超过 maxRetryAfter 就不再重试
+//   - 平台明确拒绝（SendError.Permanent，如 SendKey 无效/停用、域名不匹配或 24h 防火墙拦截）时不重试
 //   - ctx 被取消时立即返回，不再等待
 func (d *Dispatcher) sendWithRetry(ctx context.Context, channelName string, n Notifier, msg Message) error {
 	maxAttempts := d.Policy().SendMaxAttempts

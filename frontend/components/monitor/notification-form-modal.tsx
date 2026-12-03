@@ -30,7 +30,34 @@ import { PasswordInput } from "@/components/common/password-input"
 
 // 只支持 Server酱 Max，新建与编辑都固定提交这个类型。
 const NOTIFY_TYPE: NotificationChannelType = "serverchan_max"
-const SENDKEY_PATTERN = /^scx-[A-Za-z0-9]+-\S+$/
+const SENDKEY_PATTERN = /^scx-(\d+)-[A-Za-z0-9]{16,64}$/
+const MAX_CUSTOM_TAGS = 10
+const MAX_TAG_RUNES = 32
+
+function isValidSendKey(key: string): boolean {
+  const m = SENDKEY_PATTERN.exec(key)
+  if (!m) return false
+  return !/^0+$/.test(m[1])
+}
+
+function parseTagsInput(raw: string): string[] {
+  const parts = raw.split(/[,，|]/)
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const part of parts) {
+    const tag = part.trim()
+    if (!tag || seen.has(tag)) continue
+    if (Array.from(tag).length > MAX_TAG_RUNES) {
+      throw new Error(`单个标签不能超过 ${MAX_TAG_RUNES} 个字符：${tag}`)
+    }
+    seen.add(tag)
+    out.push(tag)
+  }
+  if (out.length > MAX_CUSTOM_TAGS) {
+    throw new Error(`附加标签最多填写 ${MAX_CUSTOM_TAGS} 个`)
+  }
+  return out
+}
 
 interface SubRow {
   channel_ids: number[]
@@ -45,6 +72,7 @@ interface SubRow {
 interface FormState {
   name: string
   sendkey: string
+  tagsInput: string
   enabled: boolean
   subs: SubRow[]
 }
@@ -95,6 +123,7 @@ function initialState(c?: NotificationChannel | null): FormState {
   return {
     name: c?.name ?? "",
     sendkey: "",
+    tagsInput: (c?.tags ?? []).join(", "),
     enabled: c?.enabled ?? true,
     subs,
   }
@@ -153,9 +182,11 @@ export function NotificationFormModal({
       if (!isEdit && !sendkey) {
         throw new Error("请填写 SendKey")
       }
-      if (sendkey && !SENDKEY_PATTERN.test(sendkey)) {
-        throw new Error("SendKey 格式不正确，应为 scx-UID-密钥")
+      if (sendkey && !isValidSendKey(sendkey)) {
+        throw new Error("SendKey 格式不正确，应为 scx-数字UID-密钥")
       }
+
+      const parsedTags = parseTagsInput(form.tagsInput)
 
       // 未选渠道的订阅规则不能保存
       for (const s of form.subs) {
@@ -185,6 +216,7 @@ export function NotificationFormModal({
         name,
         type: NOTIFY_TYPE,
         enabled: form.enabled,
+        tags: parsedTags,
         subscriptions,
       }
       if (!isEdit || !!sendkey) {
@@ -246,7 +278,21 @@ export function NotificationFormModal({
                 <Label>{isEdit ? "SendKey（留空则不变）" : "SendKey"}</Label>
                 <PasswordInput variant="secondary" fullWidth placeholder="scx-..." />
                 <Description>
-                  在 max.ft07.com「Key 管理」中获取（形如 scx-UID-密钥），会自动通过专属入口推送，加密存储后不会回显。
+                  在 max.ft07.com「Key 管理」中获取（形如 scx-数字UID-密钥），会自动通过专属入口推送，加密存储后不会回显。
+                </Description>
+              </TextField>
+
+              <TextField
+                variant="secondary"
+                fullWidth
+                isDisabled={submitting}
+                value={form.tagsInput}
+                onChange={(v) => setForm((f) => ({ ...f, tagsInput: v }))}
+              >
+                <Label>附加标签（可选）</Label>
+                <Input placeholder="例如：生产, 紧急" />
+                <Description>
+                  可选，用逗号或 | 分隔（最多 10 个，单个不超过 32 字）；发送时还会自动附带事件类型与上游渠道名标签，可在 App 点击筛选或长按置顶。
                 </Description>
               </TextField>
 

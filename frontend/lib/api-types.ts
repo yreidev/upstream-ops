@@ -143,6 +143,8 @@ export interface NotificationChannel {
   name: string
   type: NotificationChannelType
   enabled: boolean
+  /** 渠道附加标签（发送时自动与事件类型、上游渠道名标签合并） */
+  tags?: string[]
   subscriptions?: string
   created_at: string
   updated_at: string

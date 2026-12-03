@@ -712,13 +712,9 @@ func parseChannelListFilter(c *gin.Context) (storage.ChannelListFilter, error) {
 	}.Normalize()
 }
 
-// syncChannel 在后台同步单个渠道：先余额和消费，再倍率，任一步失败仍做下一步。
-func syncChannel(c *gin.Context, d *Deps) {
-	ch, ok := findChannelParam(c, d)
-	if !ok {
-		return
-	}
-	startJob(c, d, channelJob(storage.JobChannelSync, "同步", ch), func(ctx context.Context) (string, any, error) {
+// runChannelSync 启动单渠道同步后台任务（若已在运行则复用原任务）。
+func runChannelSync(d *Deps, ch *storage.Channel) (*storage.BackgroundJob, bool, error) {
+	return d.Jobs.Start(channelJob(storage.JobChannelSync, "同步", ch), func(ctx context.Context) (string, any, error) {
 		ctx = progress.ForChannel(ctx, ch.ID, ch.Name, 1, 1)
 		balErr := d.Monitor.RefreshBalance(ctx, ch)
 		rateErr := d.Monitor.RefreshRates(ctx, ch)
@@ -727,6 +723,24 @@ func syncChannel(c *gin.Context, d *Deps) {
 		}
 		return "同步完成", nil, nil
 	})
+}
+
+// syncChannel 在后台同步单个渠道：先余额和消费，再倍率，任一步失败仍做下一步。
+func syncChannel(c *gin.Context, d *Deps) {
+	ch, ok := findChannelParam(c, d)
+	if !ok {
+		return
+	}
+	job, started, err := runChannelSync(d, ch)
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, err)
+		return
+	}
+	status := http.StatusAccepted
+	if !started {
+		status = http.StatusOK
+	}
+	c.JSON(status, gin.H{"data": gin.H{"job": newJobView(job), "started": started}})
 }
 
 // syncAllChannels 在后台逐个同步全部渠道的余额和消费。

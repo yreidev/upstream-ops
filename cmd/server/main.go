@@ -110,6 +110,7 @@ func main() {
 		BalanceLowCooldown: time.Duration(cfg.Notifications.BalanceLowCooldownMinutes) * time.Minute,
 		SendMaxAttempts:    cfg.Notifications.SendMaxAttempts,
 	})
+	dispatcher.EnableActionCallbacks(cfg.Server.BaseURL, cfg.Security.AppSecret)
 	monitorSvc := monitor.NewService(channels, announcements, rates, monLogs, channelSvc, dispatcher, log)
 	jobRepo := storage.NewBackgroundJobs(db)
 	jobRunner := jobs.NewRunner(jobRepo, log)

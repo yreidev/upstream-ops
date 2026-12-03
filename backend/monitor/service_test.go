@@ -76,7 +76,7 @@ func TestRefreshRatesSyncAnnouncementsAndNotify(t *testing.T) {
 	if err := notifies.CreateChannel(&storage.NotificationChannel{
 		Name:         "scmax",
 		Type:         storage.NotifyServerChanMax,
-		ConfigCipher: mustEncrypt(t, cipher, `{"sendkey":"scx-10000-test","endpoint":"`+webhookSrv.URL+`"}`),
+		ConfigCipher: mustEncrypt(t, cipher, `{"sendkey":"scx-10000-AbCdEfGhIjKlMnOpQrStUv12","endpoint":"`+webhookSrv.URL+`"}`),
 		Enabled:      true,
 	}); err != nil {
 		t.Fatalf("create notify channel: %v", err)
@@ -186,7 +186,7 @@ func TestRefreshRatesSkipsAnnouncementsWhenIgnored(t *testing.T) {
 	if err := notifies.CreateChannel(&storage.NotificationChannel{
 		Name:         "scmax",
 		Type:         storage.NotifyServerChanMax,
-		ConfigCipher: mustEncrypt(t, cipher, `{"sendkey":"scx-10000-test","endpoint":"`+webhookSrv.URL+`"}`),
+		ConfigCipher: mustEncrypt(t, cipher, `{"sendkey":"scx-10000-AbCdEfGhIjKlMnOpQrStUv12","endpoint":"`+webhookSrv.URL+`"}`),
 		Enabled:      true,
 	}); err != nil {
 		t.Fatalf("create notify channel: %v", err)
@@ -279,7 +279,7 @@ func TestRefreshRatesEmitsRateAddedAndRemoved(t *testing.T) {
 	if err := notifies.CreateChannel(&storage.NotificationChannel{
 		Name:         "scmax",
 		Type:         storage.NotifyServerChanMax,
-		ConfigCipher: mustEncrypt(t, cipher, `{"sendkey":"scx-10000-test","endpoint":"`+webhookSrv.URL+`"}`),
+		ConfigCipher: mustEncrypt(t, cipher, `{"sendkey":"scx-10000-AbCdEfGhIjKlMnOpQrStUv12","endpoint":"`+webhookSrv.URL+`"}`),
 		Enabled:      true,
 	}); err != nil {
 		t.Fatalf("create notify channel: %v", err)
@@ -430,7 +430,7 @@ func TestRefreshRatesAfterChannelReuseDoesNotEmitOldStructureChange(t *testing.T
 	if err := notifies.CreateChannel(&storage.NotificationChannel{
 		Name:         "scmax",
 		Type:         storage.NotifyServerChanMax,
-		ConfigCipher: mustEncrypt(t, cipher, `{"sendkey":"scx-10000-test","endpoint":"`+webhookSrv.URL+`"}`),
+		ConfigCipher: mustEncrypt(t, cipher, `{"sendkey":"scx-10000-AbCdEfGhIjKlMnOpQrStUv12","endpoint":"`+webhookSrv.URL+`"}`),
 		Enabled:      true,
 	}); err != nil {
 		t.Fatalf("create notify channel: %v", err)
@@ -545,7 +545,7 @@ func TestRateEventSubscriptionFiltersGroups(t *testing.T) {
 	if err := notifies.CreateChannel(&storage.NotificationChannel{
 		Name:          "scmax",
 		Type:          storage.NotifyServerChanMax,
-		ConfigCipher:  mustEncrypt(t, cipher, `{"sendkey":"scx-10000-test","endpoint":"`+webhookSrv.URL+`"}`),
+		ConfigCipher:  mustEncrypt(t, cipher, `{"sendkey":"scx-10000-AbCdEfGhIjKlMnOpQrStUv12","endpoint":"`+webhookSrv.URL+`"}`),
 		Subscriptions: `[{"channel_id":1,"mode":"groups","groups":["beta"]}]`,
 		Enabled:       true,
 	}); err != nil {
@@ -680,7 +680,7 @@ func TestRefreshBalanceCostFailureKeepsBalanceAlertAndDefersFailure(t *testing.T
 	defer webhookSrv.Close()
 	if err := notifies.CreateChannel(&storage.NotificationChannel{
 		Name: "scmax", Type: storage.NotifyServerChanMax, Enabled: true,
-		ConfigCipher: mustEncrypt(t, cipher, `{"sendkey":"scx-10000-test","endpoint":"`+webhookSrv.URL+`"}`),
+		ConfigCipher: mustEncrypt(t, cipher, `{"sendkey":"scx-10000-AbCdEfGhIjKlMnOpQrStUv12","endpoint":"`+webhookSrv.URL+`"}`),
 	}); err != nil {
 		t.Fatalf("create notify channel: %v", err)
 	}

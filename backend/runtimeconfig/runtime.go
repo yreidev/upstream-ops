@@ -83,11 +83,19 @@ func (m *Manager) CurrentUpstream() config.UpstreamConfig {
 	return m.upstreamConfig
 }
 
+// SecuritySecret 返回用于 HMAC 签名校验的应用主密钥。
+func (m *Manager) SecuritySecret() string {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.securitySecret
+}
+
 func (m *Manager) AuthMiddleware() gin.HandlerFunc {
 	whitelist := map[string]struct{}{
-		"/healthz":        {},
-		"/api/version":    {},
-		"/api/auth/login": {},
+		"/healthz":                     {},
+		"/api/version":                 {},
+		"/api/auth/login":              {},
+		notify.ChannelSyncCallbackPath: {},
 	}
 	return func(c *gin.Context) {
 		if _, ok := whitelist[c.FullPath()]; ok {
@@ -169,6 +177,7 @@ func (m *Manager) Apply(cfg *config.Config) error {
 	}
 
 	if dispatcher != nil {
+		dispatcher.UpdateBaseURL(cfg.Server.BaseURL)
 		dispatcher.UpdatePolicy(notify.Policy{
 			NotificationPrefix: cfg.App.NotificationPrefix,
 			MinChangePct:       cfg.Notifications.MinChangePct,

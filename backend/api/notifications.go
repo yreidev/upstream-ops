@@ -11,6 +11,22 @@ import (
 	"github.com/yreidev/upstream-ops/backend/storage"
 )
 
+type notifyChannelOutput struct {
+	storage.NotificationChannel
+	Tags []string `json:"tags,omitempty"`
+}
+
+func buildNotifyChannelOutput(d *Deps, ch storage.NotificationChannel) notifyChannelOutput {
+	out := notifyChannelOutput{NotificationChannel: ch}
+	if d.Cipher == nil || ch.ConfigCipher == "" || ch.Type != storage.NotifyServerChanMax {
+		return out
+	}
+	if decrypted, err := d.Cipher.Decrypt(ch.ConfigCipher); err == nil {
+		out.Tags = notify.ExtractServerChanMaxTags(decrypted)
+	}
+	return out
+}
+
 func registerNotifications(g *gin.RouterGroup, d *Deps) {
 	gpc := g.Group("/notifications/channels")
 	gpc.GET("", func(c *gin.Context) {
@@ -19,7 +35,11 @@ func registerNotifications(g *gin.RouterGroup, d *Deps) {
 			fail(c, http.StatusInternalServerError, err)
 			return
 		}
-		c.JSON(http.StatusOK, gin.H{"data": list})
+		outputs := make([]notifyChannelOutput, 0, len(list))
+		for _, ch := range list {
+			outputs = append(outputs, buildNotifyChannelOutput(d, ch))
+		}
+		c.JSON(http.StatusOK, gin.H{"data": outputs})
 	})
 	gpc.POST("", func(c *gin.Context) { createNotifyChannel(c, d) })
 	gpc.PUT("/:id", func(c *gin.Context) { updateNotifyChannel(c, d) })
@@ -97,6 +117,7 @@ type notifyChannelInput struct {
 	Name          string                          `json:"name" binding:"required"`
 	Type          storage.NotificationChannelType `json:"type" binding:"required"`
 	Config        string                          `json:"config"` // JSON string；编辑时可留空保留原值
+	Tags          *[]string                       `json:"tags"`   // 可选附加标签；编辑不改 SendKey 时也可单独更新
 	Subscriptions string                          `json:"subscriptions"`
 	Enabled       bool                            `json:"enabled"`
 }
@@ -132,7 +153,16 @@ func createNotifyChannel(c *gin.Context, d *Deps) {
 		fail(c, http.StatusBadRequest, errors.New("config is required"))
 		return
 	}
-	if err := notify.ValidateConfig(in.Type, in.Config); err != nil {
+	rawCfg := in.Config
+	if in.Tags != nil {
+		merged, err := notify.MergeServerChanMaxTags(rawCfg, *in.Tags)
+		if err != nil {
+			fail(c, http.StatusBadRequest, err)
+			return
+		}
+		rawCfg = merged
+	}
+	if err := notify.ValidateConfig(in.Type, rawCfg); err != nil {
 		fail(c, http.StatusBadRequest, err)
 		return
 	}
@@ -141,7 +171,7 @@ func createNotifyChannel(c *gin.Context, d *Deps) {
 		fail(c, http.StatusBadRequest, err)
 		return
 	}
-	cipherCfg, err := d.Cipher.Encrypt(in.Config)
+	cipherCfg, err := d.Cipher.Encrypt(rawCfg)
 	if err != nil {
 		fail(c, http.StatusInternalServerError, err)
 		return
@@ -157,7 +187,7 @@ func createNotifyChannel(c *gin.Context, d *Deps) {
 		fail(c, http.StatusInternalServerError, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"data": ch})
+	c.JSON(http.StatusOK, gin.H{"data": buildNotifyChannelOutput(d, *ch)})
 }
 
 func updateNotifyChannel(c *gin.Context, d *Deps) {
@@ -180,8 +210,47 @@ func updateNotifyChannel(c *gin.Context, d *Deps) {
 		fail(c, http.StatusBadRequest, fmt.Errorf("unsupported notification channel type: %s", in.Type))
 		return
 	}
-	if in.Config != "" {
-		if err := notify.ValidateConfig(in.Type, in.Config); err != nil {
+
+	rawCfg := in.Config
+	switch {
+	case rawCfg != "" && in.Tags != nil:
+		merged, mergeErr := notify.MergeServerChanMaxTags(rawCfg, *in.Tags)
+		if mergeErr != nil {
+			fail(c, http.StatusBadRequest, mergeErr)
+			return
+		}
+		rawCfg = merged
+	case rawCfg != "" && in.Tags == nil:
+		// 单独通过 config 更新 SendKey 且未传 tags 字段时，若新 config 未带 tags 则保留原自定义标签
+		if notify.ExtractServerChanMaxTags(rawCfg) == nil && d.Cipher != nil && ch.ConfigCipher != "" {
+			if existingDecrypted, decErr := d.Cipher.Decrypt(ch.ConfigCipher); decErr == nil {
+				if existingTags := notify.ExtractServerChanMaxTags(existingDecrypted); len(existingTags) > 0 {
+					if merged, mergeErr := notify.MergeServerChanMaxTags(rawCfg, existingTags); mergeErr == nil {
+						rawCfg = merged
+					}
+				}
+			}
+		}
+	case rawCfg == "" && in.Tags != nil:
+		if d.Cipher == nil {
+			fail(c, http.StatusInternalServerError, errors.New("cipher is not configured"))
+			return
+		}
+		existingDecrypted, decErr := d.Cipher.Decrypt(ch.ConfigCipher)
+		if decErr != nil {
+			fail(c, http.StatusInternalServerError, fmt.Errorf("decrypt config: %w", decErr))
+			return
+		}
+		merged, mergeErr := notify.MergeServerChanMaxTags(existingDecrypted, *in.Tags)
+		if mergeErr != nil {
+			fail(c, http.StatusBadRequest, mergeErr)
+			return
+		}
+		rawCfg = merged
+	}
+
+	if rawCfg != "" {
+		if err := notify.ValidateConfig(in.Type, rawCfg); err != nil {
 			fail(c, http.StatusBadRequest, err)
 			return
 		}
@@ -195,8 +264,8 @@ func updateNotifyChannel(c *gin.Context, d *Deps) {
 	ch.Type = in.Type
 	ch.Enabled = in.Enabled
 	ch.Subscriptions = subs
-	if in.Config != "" {
-		cipherCfg, err := d.Cipher.Encrypt(in.Config)
+	if rawCfg != "" {
+		cipherCfg, err := d.Cipher.Encrypt(rawCfg)
 		if err != nil {
 			fail(c, http.StatusInternalServerError, err)
 			return
@@ -207,7 +276,7 @@ func updateNotifyChannel(c *gin.Context, d *Deps) {
 		fail(c, http.StatusInternalServerError, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"data": ch})
+	c.JSON(http.StatusOK, gin.H{"data": buildNotifyChannelOutput(d, *ch)})
 }
 
 func testNotify(c *gin.Context, d *Deps) {
@@ -223,7 +292,9 @@ func testNotify(c *gin.Context, d *Deps) {
 	}
 	msg := notify.Message{
 		Subject: "测试通知",
+		Short:   "UpstreamOps 测试推送已连通",
 		Body:    "这是一条来自 UpstreamOps 的测试消息。",
+		Tags:    []string{"测试"},
 	}
 	if err := d.Dispatcher.Send(c.Request.Context(), ch, msg); err != nil {
 		c.JSON(http.StatusOK, gin.H{"ok": false, "error": err.Error()})

@@ -154,10 +154,13 @@ func (s *Service) RefreshBalance(ctx context.Context, c *storage.Channel) error 
 	if c.BalanceThreshold > 0 && res.Balance < c.BalanceThreshold {
 		body := fmt.Sprintf("当前余额: %.4f，阈值: %.4f", res.Balance, c.BalanceThreshold)
 		_ = s.dispatcher.Dispatch(ctx, notify.Message{
-			Event:     storage.EventBalanceLow,
-			ChannelID: c.ID,
-			Subject:   fmt.Sprintf("%s 余额低于阈值", c.Name),
-			Body:      body,
+			Event:       storage.EventBalanceLow,
+			ChannelID:   c.ID,
+			ChannelName: c.Name,
+			SiteURL:     c.SiteURL,
+			Subject:     fmt.Sprintf("%s 余额低于阈值", c.Name),
+			Short:       fmt.Sprintf("当前余额 %.4f，低于阈值 %.4f", res.Balance, c.BalanceThreshold),
+			Body:        body,
 		})
 	}
 
@@ -398,6 +401,7 @@ func (s *Service) reportFailure(ctx context.Context, c *storage.Channel, kind no
 	if reportErr := s.dispatcher.ReportFailure(ctx, notify.Failure{
 		ChannelID:   c.ID,
 		ChannelName: c.Name,
+		SiteURL:     c.SiteURL,
 		Kind:        kind,
 		Err:         err,
 		Immediate:   connector.IsPermanent(err),
@@ -407,7 +411,7 @@ func (s *Service) reportFailure(ctx context.Context, c *storage.Channel, kind no
 }
 
 func (s *Service) reportSuccess(ctx context.Context, c *storage.Channel, kinds ...notify.FailureKind) {
-	if err := s.dispatcher.ReportSuccess(ctx, c.ID, c.Name, kinds...); err != nil {
+	if err := s.dispatcher.ReportSuccessWithSite(ctx, c.ID, c.Name, c.SiteURL, kinds...); err != nil {
 		s.log.Warn("report success", "channel", c.Name, "err", err)
 	}
 }
@@ -468,10 +472,12 @@ func (s *Service) syncAnnouncements(ctx context.Context, c *storage.Channel, res
 	for i := range newRecords {
 		rec := newRecords[i]
 		_ = s.dispatcher.Dispatch(ctx, notify.Message{
-			Event:     storage.EventAnnouncement,
-			ChannelID: c.ID,
-			Subject:   announcementSubject(c, rec),
-			Body:      announcementBody(c, rec),
+			Event:       storage.EventAnnouncement,
+			ChannelID:   c.ID,
+			ChannelName: c.Name,
+			SiteURL:     c.SiteURL,
+			Subject:     announcementSubject(c, rec),
+			Body:        announcementBody(c, rec),
 			Extra: map[string]any{
 				"announcement_id": rec.ID,
 				"source_key":      rec.SourceKey,

@@ -132,7 +132,16 @@ function NotificationChannelsSection() {
                   return (
                     <Table.Row key={c.id} id={c.id}>
                       <Table.Cell>
-                        <span className="font-semibold text-foreground">{c.name}</span>
+                        <div className="row flex-wrap items-center gap-1.5">
+                          <span className="font-semibold text-foreground">{c.name}</span>
+                          {c.tags && c.tags.length > 0
+                            ? c.tags.map((tag) => (
+                                <Chip key={tag} size="sm" variant="soft">
+                                  {tag}
+                                </Chip>
+                              ))
+                            : null}
+                        </div>
                       </Table.Cell>
                       <Table.Cell>
                         <span className="text-sm text-foreground">{notifyTypeLabel[c.type] ?? c.type}</span>
